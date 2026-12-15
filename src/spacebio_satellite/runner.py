@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 from . import CHAT_KIND, TASK_KINDS
 from . import chat as chat_work
+from . import machine as machine_info
 from .cleaning import clean_records
 from .errors import (ApiError, DuplicateBatch, HostNotAllowed, InvalidPayload, NetworkError, NotConsented, PendingApproval, RateLimited, SourceError, StopRequested, Suspended,
                      TaskExpired, TooLarge, Unavailable)
@@ -29,6 +30,7 @@ SKIP_SOURCE_SECONDS = 6 * 3600
 VERDICT_TIMEOUT = 180
 MAX_UNCHECKED = 3                          # batches the server has not checked in time: past this, more work only piles up on its side, so the run stops
 DEFAULT_MAX_RECORDS = 1000
+BATTERY_CHECK = 120                        # seconds between two looks at the power supply while on battery
 RELEASE_REASONS = {"source_unavailable", "rate_limited_by_source", "user_stopped", "unsupported_kind", "error"}
 EXPLAIN = {
     "verification_failed": "a record did not match its source (this counts as a strike: please report a bug if you did not change anything)",
@@ -53,6 +55,8 @@ class RunOptions:
     chat_only: bool = False                # only that: no paper searches
     ollama: str = chat_work.DEFAULT_OLLAMA
     models: tuple = chat_work.DEFAULT_MODELS
+    machine: dict | None = None            # the budget its owner allows (machine.profile), sent with each claim
+    pause_on_battery: bool = True          # wait while the computer runs on battery
 
 
 @dataclass
@@ -94,8 +98,10 @@ class LeaseKeeper:
 
 
 class Runner:
-    def __init__(self, api, outbox: Outbox, server, out, *, sleep=time.sleep, clock=time.monotonic, now=utcnow, http_factory=None, stop=None):
+    def __init__(self, api, outbox: Outbox, server, out, *, sleep=time.sleep, clock=time.monotonic, now=utcnow, http_factory=None, stop=None, battery=None, cpu_clock=time.process_time):
         self.api, self.outbox, self.server, self.out = api, outbox, server, out
+        self.cpu_clock = cpu_clock                                     # processor time of this program (all its threads), for the count of what was lent
+        self.battery = battery or machine_info.on_battery
         self.sleep, self.clock, self.now = sleep, clock, now
         self.stop = stop or (lambda: False)
         self.http_factory = http_factory or (lambda task: SourceHttp(task.get("allowed_hosts") or [], min_interval_ms=task.get("min_interval_ms", 1200)))
@@ -132,12 +138,23 @@ class Runner:
                 if deadline is not None and self.clock() >= deadline:
                     stats.stopped_reason = "time_up"
                     break
+                if options.pause_on_battery and not options.dry_run and self.battery():
+                    if getattr(self, "_last_reason", None) != "on_battery":
+                        self.out.stamp("on battery: waiting until the computer is plugged in (use --allow-battery to work anyway)")
+                    self._last_reason = "on_battery"
+                    if options.once or (deadline is not None and self.clock() + BATTERY_CHECK >= deadline):
+                        stats.stopped_reason = "on_battery"
+                        break
+                    self._nap(BATTERY_CHECK)
+                    continue
                 claimed = self._claim(options)
                 tasks = claimed.get("tasks") or []
                 if not tasks:
                     reason = claimed.get("reason") or "no_tasks"
                     if reason != getattr(self, "_last_reason", None):      # said once, not every few seconds while a writer waits
                         self.out.stamp(self._why_no_task(reason) + (" (waiting for SpaceBio to need a script)" if options.chat_only and reason == "no_tasks" else ""))
+                        for kind, lack in sorted((claimed.get("refused") or {}).items()):
+                            self.out.say(f"   {kind}: {lack}")
                     self._last_reason = reason
                     if reason == "daily_limit":
                         stats.stopped_reason = "daily_limit"
@@ -189,7 +206,7 @@ class Runner:
         try:
             kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
             answer = self.api.claim(capabilities=kinds, focus=options.focus, focus_only=options.focus_only, skip_sources=self._active_skips(options),
-                                    max_tasks=1, dry_run=options.dry_run)
+                                    max_tasks=1, dry_run=options.dry_run, machine=options.machine)
         except RateLimited as exc:
             return {"tasks": [], "reason": "slow_down", "retry_after": exc.retry_after or 30}
         self.limits.update(answer.get("limits") or {})
@@ -200,6 +217,7 @@ class Runner:
         return {
             "no_tasks": "nothing to do right now", "slow_down": "asked to slow down", "hourly_limit": "hourly limit reached, resting",
             "daily_limit": "daily goal reached, thank you!", "paused": "contributions are paused on the website",
+            "machine_too_small": "the work waiting needs more than you allow this computer to use (see `status`; raise --max-cpu or --max-ram)",
         }.get(reason, f"no task offered ({reason})")
 
     def _nap(self, seconds):
@@ -234,6 +252,7 @@ class Runner:
         keeper = LeaseKeeper(self.api, task, self.now, enabled=not options.dry_run)
         pages = [0]
         started = self.now()
+        cpu_before = self.cpu_clock()
 
         def tick(page):
             if self.stop():
@@ -270,7 +289,8 @@ class Runner:
         for note in notes:
             self.out.warn(f"{label}: {note}")
         records, cstats = clean_records(raw, max_records=cap)
-        batch = {"client_batch_id": str(uuid.uuid4()), "started_at": iso(started), "finished_at": iso(self.now()), "pages_fetched": pages[0], "error": None, "records": records}
+        batch = {"client_batch_id": str(uuid.uuid4()), "started_at": iso(started), "finished_at": iso(self.now()), "cpu_seconds": round(max(0.0, self.cpu_clock() - cpu_before), 2),
+                 "pages_fetched": pages[0], "error": None, "records": records}
         left_out = getattr(source, "left_out", 0)                              # sources that cannot search a phrase (Crossref) leave out what does not contain it
         without = f", {left_out} without the exact phrase left out" if left_out else ""
         self.out.stamp(f"   {pages[0]} page(s), {cstats['received']} found{without}, {len(records)} to send ({cstats['invalid']} unusable, {cstats['duplicates']} repeated)")
@@ -294,7 +314,7 @@ class Runner:
         """One language-model request: the local Ollama answers, the text goes back to the core (which checks it)."""
         cid = task.get("id")
         try:
-            answer = chat_work.run(task, ollama=options.ollama, models=options.models, clock=self.clock)
+            answer = chat_work.run(task, ollama=options.ollama, models=options.models, clock=self.clock, threads=(options.machine or {}).get("cpus"))
         except chat_work.ChatRefused as exc:
             self.out.warn(f"model call {cid} refused: {exc}")
             answer = {"error": {"code": "refused", "message": str(exc)[:200]}}

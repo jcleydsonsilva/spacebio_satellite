@@ -77,6 +77,7 @@ Website pages (not API): `/satellite/` (explanation, consent, my devices, revoke
   "consent_version": 1,
   "task_kinds": ["harvest/1"],
   "record_schemas": ["paper/1"],
+  "task_requirements": {"harvest/1": {"cpus": 1, "ram_gb": 0.5, "disk_free_gb": 0.5}, "chat/1": {"cpus": 4, "ram_gb": 12, "disk_free_gb": 1}},
   "embedding": {"model": "<MODEL_NAME>", "revision": "<pinned>", "dim": 768}
 }
 ```
@@ -152,12 +153,14 @@ Token facts:
 ```
 POST /tasks/claim
 {"capabilities": ["harvest/1"], "focus": ["radiation"], "focus_only": false,
- "skip_sources": ["openalex"], "max_tasks": 1, "dry_run": false}
+ "skip_sources": ["openalex"], "max_tasks": 1, "dry_run": false,
+ "machine": {"cpus": 5, "ram_gb": 16.0, "cpus_total": 10, "ram_total_gb": 32.0, "disk_free_gb": 412.0, "gpu": "mps"}}
 ```
 
 * `capabilities`: task kinds this client can run. The server never hands out a kind the client did not list. A client that meets an unknown `kind` anyway must release it with `reason: "unsupported_kind"`.
 * `focus`: keywords the person prefers (overrides the profile for this call). `focus_only: false` means "prefer, but take anything"; `true` means "nothing else".
 * `skip_sources`: sources the client could not reach lately (same idea as the browser's `skip`).
+* `machine` (optional, section 11c): the budget the person allows this computer to use. The server only hands out kinds whose `task_requirements` fit it. Absent (clients before 0.4.0): nothing is filtered.
 * `dry_run: true` returns what *would* be handed out, **without a lease**, without counting against any limit (`lease_until` is `null`). The client's own dry run then fetches and cleans locally and prints what it would send, but sends nothing: the server has no "dry submit".
 
 ```json
@@ -172,7 +175,7 @@ POST /tasks/claim
  "limits": {"max_records_per_batch": 1000}}
 ```
 
-No task: `{"tasks": [], "reason": "no_tasks | slow_down | daily_limit | hourly_limit | paused", "retry_after": 900}`.
+No task: `{"tasks": [], "reason": "no_tasks | slow_down | daily_limit | hourly_limit | paused | machine_too_small", "retry_after": 900}`. When `machine` ruled out a kind the client offered, the answer also has `"refused": {"chat/1": "needs 12 GB of memory (this computer allows 4)"}`; `machine_too_small` (retry after 3600 s) means every kind offered was ruled out.
 
 Rules for the client: contact **only** `allowed_hosts`, at most one request per `min_interval_ms` per host, follow pagination as `request` and the source's own cursor say, stop at `pages`.
 
@@ -270,9 +273,9 @@ Never on a satellite: `broadcast`, `broadcast-autopilot`, `broadcast-publish`, `
 
 Stays on the computer: the access token (system keyring or a private file). The program works until the person stops it (Ctrl-C) or reaches the limit given (`--for`, `--max-tasks`); the core never starts it.
 
-Sent to SpaceBio: the access token, public paper records found in public databases (title, abstract, authors, journal, year, language, DOI or PubMed ID, full-text links), the client name and version, the operating system family, and the device label the person typed. **Not** sent: file names, other programs, API keys the person may use for sources, personal e-mail (the sources only ever see the **project's** contact address from the task).
+Sent to SpaceBio: the access token, public paper records found in public databases (title, abstract, authors, journal, year, language, DOI or PubMed ID, full-text links), the client name and version, the operating system family, the device label the person typed and, with each claim (0.4.0 and later), the budget the person allows (cores and gigabytes of memory), the computer's own cores and gigabytes of memory, the free gigabytes of disk, all in whole numbers, and the kind of graphics acceleration (`mps`, `cuda` or `none`); and with each batch or model answer, how long it took, the processor time the program measured and, for model answers, the number of tokens read and written. **Not** sent: anything that identifies the machine (model, serial, processor name, exact memory), whether it runs on battery, file names, other programs, API keys the person may use for sources, personal e-mail (the sources only ever see the **project's** contact address from the task).
 
-Kept by SpaceBio: per device, its label, the program version, the system family, the last use and a one-way fingerprint (SHA-256) of the token. A batch is deleted once checked; only the verdict counts stay. Papers and points are linked to the account.
+Kept by SpaceBio: per device, its label, the program version, the system family, the last machine and budget it sent, the last use and a one-way fingerprint (SHA-256) of the token. A batch is deleted once checked; only the verdict counts stay. For each finished piece of work, its kind, its time, its processor time, the machine and budget it ran on and the records or tokens it produced are kept, to count the processing lent (removed by "Delete my contribution data"). Papers and points are linked to the account.
 
 IP address: not kept with the account or the contributions. The servers and the protection layer in front of them see it while answering, and the abuse counters hold it for at most an hour (the satellite's own counters use a keyed hash; the shield's use the address itself, with a short expiry).
 
@@ -316,6 +319,21 @@ The production server has no language model. A satellite run with `--chat` (or `
 * `POST chat/{id}/result` `{"content": "<the model's text>", "model": "gemma3:12b", "seconds": 41.2}` → `{"accepted": true}`; or `{"error": {"code": "model_unavailable | refused", "message": "..."}}`: the call goes back to the queue, and fails after `SATELLITE_CHAT_MAX_ATTEMPTS` (2). A call not leased to this device answers `409 task_not_yours_or_expired`. `POST chat/{id}/release` gives it back.
 * The client runs the payload **only** on the Ollama of its own computer (127.0.0.1 / localhost), **only** for models the person allowed (`--model`, default `gemma3:12b`; the core allows `SATELLITE_CHAT_MODELS`), refuses unknown payload fields, and never acts on the text: it only sends it back. The core keeps every check of the script (numbers, names, length, the verify pass), exactly as with a local model.
 * Leases last `SATELLITE_CHAT_LEASE_MINUTES` (10); calls are deleted after a day.
+
+### 11c. `machine`: fitting the work to the computer, additive
+
+* The client reads the cores, the memory, the free disk space of its data folder, the graphics acceleration (`mps` on Apple silicon, `cuda` when an NVIDIA driver is installed, else `none`) and the power supply, with the standard library only.
+* The person sets the budget: `--max-cpu N|P%` and `--max-ram GB|P%` (or `SPACEBIO_SATELLITE_MAX_CPU` / `SPACEBIO_SATELLITE_MAX_RAM`); by default **half** the cores and half the memory. Only that budget is sent, rounded down to whole numbers.
+* The server keeps the requirements per kind as data (`SATELLITE_TASK_REQUIREMENTS`: `cpus`, `ram_gb`, `disk_free_gb` minimums and an optional `gpu` list) and publishes them in `GET /` as `task_requirements`. A kind not listed needs nothing. The server cleans `machine` (known keys only, numbers clamped and rounded) and keeps the last one on the device, shown to administrators.
+* The client keeps to the budget: it caps `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`, `VECLIB_MAXIMUM_THREADS` and `NUMEXPR_NUM_THREADS` (and PyTorch's threads, when loaded) to the cores allowed, sets Ollama's `num_thread` to the same for `chat/1`, lowers its own priority (`--no-nice` to keep it) and does not claim while a laptop is on battery (`--allow-battery` to work anyway). The battery state is never sent.
+
+### 11d. Counting the processing lent, additive
+
+* The client adds to `machine` the computer's own `cpus_total` and `ram_total_gb` (whole numbers). Only the budget (`cpus`, `ram_gb`) decides what is offered; the totals are kept with the work.
+* A batch may carry `"cpu_seconds": 2.75`: the processor time the program used for the task (all its threads), measured from the start of the search to the end of the cleaning. `started_at` and `finished_at` (UTC, with their offset) give the time it took.
+* A model answer may carry `"tokens": {"prompt": 812, "output": 344}`, Ollama's own counts (`prompt_eval_count`, `eval_count`). Its processor time is estimated by the core as `seconds x cores allowed`, because Ollama is another program that uses every thread it is given (`num_thread`).
+* The core keeps one `SatelliteWork` row per new batch (accepted or given back: the time was spent either way; a resent batch is a duplicate and is not counted again) and per accepted model answer: kind, task, times, `wall_seconds`, `cpu_seconds`, `cpu_estimated`, the cores allowed, the machine as sent, records, tokens. Every number comes from the program, so each is clamped: a time without an offset or that ends before it starts counts 0, a task counts at most 6 h (scripts 2 h), and the processor time at most the time multiplied by the computer's cores. It is a count of what was lent, not proof of it.
+* `GET /me` answers `"processing": {"tasks", "wall_hours", "cpu_hours", "records", "tokens", "by_kind": {...}}` for all the person's computers; the panel shows the totals overall, per member and per computer.
 
 ### Invitations and the administrator's approval of a login (website only, not part of the API)
 

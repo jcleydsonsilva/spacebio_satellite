@@ -55,7 +55,7 @@ spacebio-satellite status             # your points, limits and outbox
 |---|---|
 | `login [--label NAME] [--no-browser] [--allow-plaintext-token]` | Connect this computer. `--label` names it in your devices list on the website. |
 | `logout [--local-only]` | Revoke this device on the server and delete the local token. |
-| `status` | Your account state, tier, points today and left, focus, outbox and local totals. |
+| `status` | Your account state, tier, points today and left, focus, outbox and local totals, and this machine: its budget and which kinds of work it can run. |
 | `run [options]` | Work. See below. |
 | `focus [WORDS...] [--clear]` | Show or set the topics you prefer (kept on your account). |
 | `outbox [--flush] [--clear [--yes]]` | List, send or discard batches saved locally and not yet confirmed. |
@@ -76,6 +76,7 @@ spacebio-satellite run --once                             # ask once; stop even 
 spacebio-satellite run --focus radiation,plants --focus-only
 spacebio-satellite run --skip-source openalex
 spacebio-satellite run --dry-run --show-payload           # fetch one task, print the exact batch, send nothing
+spacebio-satellite run --max-cpu 75% --max-ram 12G        # lend more of a big computer
 ```
 
 | Option | Meaning |
@@ -89,6 +90,18 @@ spacebio-satellite run --dry-run --show-payload           # fetch one task, prin
 | `--skip-source NAME` | Never take tasks for this database (`europepmc`, `pubmed`, `crossref`, `openalex`). |
 | `--no-wait` | Do not wait for the verdict after sending; it is collected on the next run. |
 | `--max-batch-records N` | Send at most N records per batch (the server's limit still applies). |
+| `--max-cpu N\|P%` | Cores the work may use: a number (`4`) or a share (`75%`). Default: half. Also `SPACEBIO_SATELLITE_MAX_CPU`. |
+| `--max-ram GB\|P%` | Memory the work may use: gigabytes (`8`, `8G`) or a share (`50%`). Default: half. Also `SPACEBIO_SATELLITE_MAX_RAM`. |
+| `--allow-battery` | Keep working on battery. By default a laptop waits until it is plugged in. Also `SPACEBIO_SATELLITE_ALLOW_BATTERY=1`. |
+| `--no-nice` | Do not lower the program's priority. By default your own programs come first. |
+
+### Fitting the work to your computer
+
+The program reads the cores, the memory, the free disk space, the graphics acceleration (Apple `mps`, NVIDIA `cuda`) and the power supply, using the standard library only. With each request for work it sends the **budget you allow**, in whole numbers (cores, gigabytes of memory, free gigabytes, kind of acceleration) and nothing that identifies the machine; SpaceBio then offers only the kinds of work that fit. `status` shows the budget and which kinds this computer can run; when nothing fits, `run` says what is missing (for example `chat/1: needs 12 GB of memory`).
+
+It also sends the computer's own cores and memory (whole numbers), and with each batch the processor time the program used for it (with `--chat`, the tokens the model read and wrote), so SpaceBio can count the processing each person lends; `status` shows the total of all your computers.
+
+The threads of the numeric libraries (OpenMP, BLAS, Accelerate, MKL, PyTorch) are capped to the cores you allow, and with `--chat` Ollama is told the same (`num_thread`), so the program never takes more of the processor than you gave it.
 
 With no limit given, `run` works until you press **Ctrl-C**. The first Ctrl-C finishes cleanly (the task in hand is given back and nothing is lost); a second one stops at once.
 

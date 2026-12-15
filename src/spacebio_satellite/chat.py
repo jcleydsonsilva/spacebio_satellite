@@ -56,9 +56,13 @@ def check(task: dict, models: tuple | list) -> dict:
     return {**payload, "stream": False}
 
 
-def run(task: dict, *, ollama: str = DEFAULT_OLLAMA, models=DEFAULT_MODELS, session=None, clock=time.monotonic) -> dict:
-    """The answer to send back: ``{"content", "model", "seconds"}``. Raises ``ChatRefused`` or ``ChatFailed``."""
+def run(task: dict, *, ollama: str = DEFAULT_OLLAMA, models=DEFAULT_MODELS, session=None, clock=time.monotonic, threads: int | None = None) -> dict:
+    """The answer to send back: ``{"content", "model", "seconds"}``. Raises ``ChatRefused`` or ``ChatFailed``.
+
+    ``threads`` (the cores you allow) becomes Ollama's ``num_thread``: Ollama is its own program, so this is how it keeps to your budget."""
     payload = check(task, tuple(models))
+    if threads:
+        payload["options"] = {**(payload.get("options") if isinstance(payload.get("options"), dict) else {}), "num_thread": int(threads)}
     url = local_url(ollama)
     http = session or requests
     started = clock()
@@ -71,9 +75,14 @@ def run(task: dict, *, ollama: str = DEFAULT_OLLAMA, models=DEFAULT_MODELS, sess
     if r.status_code >= 400:
         raise ChatFailed(f"Ollama answered {r.status_code}")
     try:
-        content = r.json()["message"]["content"]
+        body = r.json()
+        content = body["message"]["content"]
     except (ValueError, KeyError, TypeError) as exc:
         raise ChatFailed("Ollama's answer could not be read") from exc
     if not isinstance(content, str) or not content.strip():
         raise ChatFailed("the model answered nothing")
-    return {"content": content, "model": payload["model"], "seconds": round(clock() - started, 1)}
+    answer = {"content": content, "model": payload["model"], "seconds": round(clock() - started, 1)}
+    counts = {"prompt": body.get("prompt_eval_count"), "output": body.get("eval_count")}           # Ollama's own counts of the tokens read and written
+    if all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in counts.values()):
+        answer["tokens"] = counts
+    return answer

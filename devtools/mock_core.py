@@ -83,6 +83,9 @@ class MockCore:
         self.source_status = {}                        # source name -> HTTP status to answer (429, 503...)
         self.fail = []                                 # [{"match": "tasks/claim", "status": 503, "times": 1}]
         self.claim_reason = "no_tasks"
+        self.claim_refused = {}
+        self.processing = {"tasks": 0, "wall_hours": 0, "cpu_hours": 0, "records": 0, "tokens": 0, "by_kind": {}}   # what GET /me says was lent                        # {kind: what the machine lacks}, sent with an empty claim (as the core does for "machine_too_small")
+        self.task_requirements = {"harvest/1": {"cpus": 1, "ram_gb": 0.5, "disk_free_gb": 0.5}, "chat/1": {"cpus": 4, "ram_gb": 12, "disk_free_gb": 1}}
         self.paging_needs_key = set()                  # source names that answer 401 beyond the first page, like OpenAlex does without a key
         self.ignore_capabilities = False               # True: hand out kinds the client did not list (to test its refusal)
         self.lease_minutes = 15
@@ -199,7 +202,7 @@ class MockCore:
                 return self.send(h, rule.get("status", 503), rule.get("body", {"error": {"code": "unavailable", "message": "try later"}}), rule.get("headers"))
         if path == "" and method == "GET":
             return self.send(h, 200, {"api_version": self.api_version, "min_client_version": self.min_client_version, "latest_client_version": self.latest_client_version,
-                                      "server_time": _iso(datetime.now(timezone.utc)), "consent_version": 1, "task_kinds": ["harvest/1"], "record_schemas": ["paper/1"],
+                                      "server_time": _iso(datetime.now(timezone.utc)), "consent_version": 1, "task_kinds": ["harvest/1"], "record_schemas": ["paper/1"], "task_requirements": self.task_requirements,
                                       "embedding": {"model": "test-model", "revision": "r1", "dim": 768}})
         if path == "device/code" and method == "POST":
             code = secrets.token_hex(16)
@@ -278,7 +281,8 @@ class MockCore:
                 "daily_points": self.daily_points, "points_left": self.daily_points - self.points_today, "tasks_last_hour": 0, "max_tasks_per_hour": 30, "focus": self.focus,
                 "device": {"id": self.tokens.get(token), "label": "Test", "created_at": _iso(datetime.now(timezone.utc)), "expires_at": _iso(datetime.now(timezone.utc) + timedelta(days=90)),
                            "approval": "pending" if self.waiting(token) else "approved"},
-                "limits": {"claim_min_interval_s": self.claim_min_interval_s, "max_tasks_per_claim": 1, "max_body_bytes": 2_000_000, "max_records_per_batch": self.max_records_per_batch}}
+                "limits": {"claim_min_interval_s": self.claim_min_interval_s, "max_tasks_per_claim": 1, "max_body_bytes": 2_000_000, "max_records_per_batch": self.max_records_per_batch},
+                "processing": self.processing}
 
     def claim(self, h, body, extra):
         limits = {"max_records_per_batch": self.max_records_per_batch}
@@ -297,7 +301,7 @@ class MockCore:
             self._lease_fields(task)
             self.claimed[task["id"]] = task
             return self.send(h, 200, {"tasks": [task], "limits": limits}, extra)
-        return self.send(h, 200, {"tasks": [], "reason": self.claim_reason, "retry_after": 900}, extra)
+        return self.send(h, 200, {"tasks": [], "reason": self.claim_reason, "retry_after": 900, **({"refused": self.claim_refused} if self.claim_refused else {})}, extra)
 
     def task_action(self, h, token, task_id, action, body, extra):
         task = self.claimed.get(task_id)

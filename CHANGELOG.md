@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 (2026-12-15)
+
+Contract v1, additive: `machine` in the claim, `cpu_seconds` in a batch, `tokens` in a model answer.
+
+* **The work fits the computer.** The program reads the cores, the memory, the free disk space, the graphics acceleration (Apple `mps`, NVIDIA `cuda`) and the power supply, with the standard library only. By default it lets SpaceBio use **half the cores and half the memory**; `--max-cpu 4` / `--max-cpu 75%` and `--max-ram 8G` / `--max-ram 50%` change it (or `SPACEBIO_SATELLITE_MAX_CPU` / `SPACEBIO_SATELLITE_MAX_RAM`).
+* **Each claim carries that budget**, rounded to whole numbers and with nothing that identifies the machine, so the server only offers work the computer can do. When everything it could offer needs more, the run says what is missing (for example "chat/1: needs 12 GB of memory") instead of waiting silently.
+* **Threads follow the budget.** `OMP_NUM_THREADS` and the BLAS / Accelerate / MKL equivalents (and PyTorch, when loaded) are capped to the cores you allow, and with `--chat` Ollama is told the same through `num_thread`.
+* **Your own work comes first.** The program runs at a lower priority (`--no-nice` to turn it off) and a laptop on battery waits until it is plugged in (`--allow-battery` to work anyway).
+* **The processing you lend is counted.** Each claim also carries the computer's own cores and memory (whole numbers); each batch carries the processor time the program used for it (`cpu_seconds`), and each `--chat` answer the tokens Ollama read and wrote. SpaceBio keeps one record per finished task, so it can count the hours each person and each computer lent.
+* `status` shows the machine, the budget, which kinds of work it can run, and what all your computers lent so far (`--json`: `machine`, `can_run`, `processing`).
+* `privacy` lists all of this among what is sent and kept.
+
 ## 0.3.0 (2026-12-15)
 
 Contract v1, additive kind `chat/1`.

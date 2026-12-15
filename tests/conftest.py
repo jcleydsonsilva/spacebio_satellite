@@ -15,10 +15,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))                       # so ``devtools.mock_core`` can be imported
 
 from devtools.mock_core import MockCore  # noqa: E402
-from spacebio_satellite import cli  # noqa: E402
+from spacebio_satellite import cli, machine  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures"
-ENV_TO_CLEAR = ("SPACEBIO_SATELLITE_URL", "SPACEBIO_SATELLITE_TOKEN", "SPACEBIO_SATELLITE_ALLOW_HTTP", "SPACEBIO_SATELLITE_HOME", "NCBI_API_KEY", "OPENALEX_API_KEY")
+ENV_TO_CLEAR = ("SPACEBIO_SATELLITE_URL", "SPACEBIO_SATELLITE_TOKEN", "SPACEBIO_SATELLITE_ALLOW_HTTP", "SPACEBIO_SATELLITE_HOME", "NCBI_API_KEY", "OPENALEX_API_KEY",
+                "SPACEBIO_SATELLITE_MAX_CPU", "SPACEBIO_SATELLITE_MAX_RAM", "SPACEBIO_SATELLITE_ALLOW_BATTERY") + machine.THREAD_VARIABLES   # cleared, so a test that sets them is undone afterwards
 
 
 class MemoryKeyring(KeyringBackend):
@@ -64,6 +65,8 @@ def isolated(tmp_path, monkeypatch):
     memory = MemoryKeyring()
     keyring.set_keyring(memory)
     monkeypatch.setattr(cli, "DEPS", cli.Deps(sleep=lambda s: None, clock=FakeTime().clock, now=cli.utcnow, opener=lambda url: True))
+    monkeypatch.setattr(machine, "on_battery", lambda: False)          # the test machine's own power supply must not pause a run
+    monkeypatch.setattr(machine.os, "nice", lambda step: 0)             # nor may a test lower the priority of pytest itself
     yield memory
     keyring.set_keyring(previous)
 

@@ -5,6 +5,11 @@ SENT = [
     "public paper records found in public databases (title, abstract, authors, journal, year, language, DOI or PubMed ID, full-text links)",
     "this program's name and version, and your operating system family (for example 'Darwin' or 'Linux')",
     "the device label you typed at login (for example 'Home laptop')",
+    ("with each request for work (0.4.0 and later), in whole numbers: the budget you allow (the cores and gigabytes of memory the work may use), "
+     "this computer's own cores and gigabytes of memory, the free gigabytes on the disk that holds the program's data, and the kind of graphics "
+     "acceleration ('mps', 'cuda' or 'none'), so SpaceBio only offers work this computer can do and can count the processing you lend"),
+    ("with each batch or answer (0.4.0 and later): how long it took, the processor time this program used for it and, for --chat, how many "
+     "tokens the model read and wrote"),
     ("only with run --chat or --chat-only (SpaceBio's administrators' computers): the text your local language model (Ollama) wrote for the request "
      "SpaceBio sent, which is built from public SpaceBio records, and how long it took"),
 ]
@@ -12,6 +17,7 @@ NOT_SENT = [
     ("your IP address is not kept with your account or your contributions (like any website, SpaceBio's servers and the protection layer in front of them see it "
      "while answering, and the counters that limit abuse hold it for at most an hour)"),
     "no file names, folders, other programs, user name or host name",
+    "nothing that identifies the machine: no model, serial number, processor name or exact memory size, and not whether it runs on battery",
     "no API keys of yours (they are only added to requests that go straight to the public databases)",
     "your personal e-mail (the databases only ever see the PROJECT's contact address, taken from the task)",
 ]
@@ -20,7 +26,8 @@ STAYS = [
     "the program works until you press Ctrl-C or reach the limit you set (--for, --max-tasks); SpaceBio never starts it for you",
 ]
 KEPT = [
-    "for each computer: its name, the program version, the system family, when it was last used and a one-way fingerprint of the token (never the token itself)",
+    "for each computer: its name, the program version, the system family, the last machine and budget it sent, when it was last used and a one-way fingerprint of the token (never the token itself)",
+    "for each finished task: its time, its processor time, the machine and budget it ran on and what it produced, to count the processing you lent (deleted with your contribution data)",
     "the batches you send are deleted once checked; only counts are kept. Your papers and points are linked to your account",
 ]
 DATABASES = (
@@ -34,6 +41,8 @@ CONTROL = [
     "This program only ever adds records. It cannot delete, merge or edit anything, and it never posts anything anywhere.",
     ("With --chat, it only talks to the Ollama on this computer and only runs the models you allow (--model); SpaceBio checks every answer before "
      "anything it writes is used, and you can stop at any time."),
+    ("By default the work uses at most half the cores and half the memory, runs at a lower priority than your own programs and waits while a laptop "
+     "is on battery: --max-cpu, --max-ram, --no-nice and --allow-battery change that."),
     "Run with --dry-run to see exactly what would be sent, without sending it.",
 ]
 

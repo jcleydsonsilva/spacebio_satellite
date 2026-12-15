@@ -112,8 +112,10 @@ class ApiClient:
             params["kind"] = kind
         return self._request("GET", "contributions", params=params)
 
-    def claim(self, *, capabilities, focus=None, focus_only=False, skip_sources=(), max_tasks=1, dry_run=False):
+    def claim(self, *, capabilities, focus=None, focus_only=False, skip_sources=(), max_tasks=1, dry_run=False, machine=None):
         body = {"capabilities": list(capabilities), "focus_only": bool(focus_only), "skip_sources": list(skip_sources), "max_tasks": int(max_tasks), "dry_run": bool(dry_run)}
+        if machine:
+            body["machine"] = dict(machine)
         if focus is not None:
             body["focus"] = list(focus)
         return self._request("POST", "tasks/claim", body=body, idempotent=True)

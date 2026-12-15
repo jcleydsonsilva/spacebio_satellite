@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from . import RECORD_SCHEMAS, TASK_KINDS, __version__, auth
 from . import chat as chat_work
+from . import machine as machine_info
 from .api import ApiClient
 from .config import ENV_TOKEN, Device, Paths, Settings, get_paths, resolve_server
 from .credentials import TokenStore, keyring_description, keyring_is_secure
@@ -165,6 +166,22 @@ def cmd_status(args, out):
         f"Outbox        {pending} batch(es) waiting to be sent",
         f"Seen locally  {totals['batches']} batch(es): {totals['new']} new, {totals['completed']} completed, {totals['rejected']} rejected",
     ]
+    computer = machine_info.detect(ctx.paths.data_dir)
+    try:
+        plan = machine_info.budget(computer)
+    except ValueError:                                          # a bad SPACEBIO_SATELLITE_MAX_* value: show the default; `run` explains the error
+        plan = machine_info.budget(computer, str(max(1, computer.cpus // 2)), "50%" if computer.ram_gb else None)
+    battery = machine_info.on_battery()
+    sent = machine_info.profile(computer, plan)
+    needs = {kind: machine_info.missing(need, sent) for kind, need in sorted((meta.get("task_requirements") or {}).items())}
+    data.update(machine={**sent, "cpus_total": computer.cpus, "ram_total_gb": computer.ram_gb, "on_battery": battery}, can_run={k: not v for k, v in needs.items()})
+    lines.append(f"This machine  {machine_info.describe(computer, plan, battery)}")
+    lent = me.get("processing") or {}
+    data["processing"] = lent
+    if lent.get("tasks"):
+        lines.append(f"Lent          {lent.get('cpu_hours', 0):g} h of processor time · {lent.get('wall_hours', 0):g} h of work in {lent['tasks']} task(s), all your computers")
+    if needs:
+        lines.append("Can run       " + " · ".join(f"{kind}: {'yes' if not lack else lack}" for kind, lack in needs.items()))
     if newer:
         lines.append(f"A newer version is available: {latest} (you have {__version__}).")
     if data["approval"] == "pending":
@@ -218,6 +235,16 @@ def cmd_run(args, out):
                          wait_verdict=not args.no_wait, max_batch_records=args.max_batch_records,
                          chat=bool(args.chat), chat_only=bool(args.chat_only), ollama=args.ollama or chat_work.DEFAULT_OLLAMA,
                          models=tuple(_split_words(args.model)) or chat_work.DEFAULT_MODELS)
+    computer = machine_info.detect(ctx.paths.data_dir)
+    try:
+        plan = machine_info.budget(computer, args.max_cpu, args.max_ram)
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
+    options.machine, options.pause_on_battery = machine_info.profile(computer, plan), not (args.allow_battery or os.environ.get(machine_info.ENV_ALLOW_BATTERY) == "1")
+    machine_info.apply_threads(plan.threads)
+    if not args.no_nice:
+        machine_info.lower_priority()
+    out.say(f"Using up to {plan.threads} of {computer.cpus} cores" + (f" and {plan.ram_gb:g} GB of memory" if plan.ram_gb else "") + " (change with --max-cpu and --max-ram).")
     if options.chat or options.chat_only:
         try:
             chat_work.local_url(options.ollama)
@@ -447,6 +474,10 @@ def build_parser():
     p.add_argument("--skip-source", action="append", metavar="SOURCE", help="never take tasks for this database (europepmc, pubmed, crossref, openalex)")
     p.add_argument("--no-wait", action="store_true", help="do not wait for the verdict after sending (collected on the next run)")
     p.add_argument("--max-batch-records", type=int, metavar="N", help="send at most N records per batch (the server's limit still applies)")
+    p.add_argument("--max-cpu", metavar="N|P%", help="cores the work may use: a number (4) or a share (50%%); default half (or SPACEBIO_SATELLITE_MAX_CPU)")
+    p.add_argument("--max-ram", metavar="GB|P%", help="memory the work may use: gigabytes (8, 8G) or a share (50%%); default half (or SPACEBIO_SATELLITE_MAX_RAM)")
+    p.add_argument("--allow-battery", action="store_true", help="keep working on battery (by default a laptop waits until it is plugged in; or SPACEBIO_SATELLITE_ALLOW_BATTERY=1)")
+    p.add_argument("--no-nice", action="store_true", help="do not lower this program's priority (by default your own work on the computer comes first)")
     p.add_argument("--chat", action="store_true", help="also write for SpaceBio with your local Ollama (scripts of videos and posts; administrators' computers only)")
     p.add_argument("--chat-only", action="store_true", help="only that: no paper searches (keep it running and SpaceBio's jobs get their scripts)")
     p.add_argument("--ollama", metavar="URL", help=f"your Ollama address, on this computer (default {chat_work.DEFAULT_OLLAMA})")
