@@ -11,8 +11,9 @@ import time
 import webbrowser
 from dataclasses import dataclass
 
-from . import RECORD_SCHEMAS, TASK_KINDS, __version__, auth
+from . import RECORD_SCHEMAS, TASK_KINDS, VECTOR_KIND, __version__, auth
 from . import chat as chat_work
+from . import vectors as vector_work
 from . import machine as machine_info
 from .api import ApiClient
 from .config import ENV_TOKEN, Device, Paths, Settings, get_paths, resolve_server
@@ -22,7 +23,7 @@ from .outbox import Outbox
 from .output import Output
 from .privacy import render as privacy_lines
 from .runner import RunOptions, Runner
-from .util import human_duration, iso, parse_duration, parse_iso, parse_version, utcnow
+from .util import duration, human_duration, iso, parse_duration, parse_iso, parse_version, utcnow
 
 DESCRIPTION = """Lend a little of your computer to SpaceBio: ask the core for a small task, search the public scientific databases
 from your computer, and send back the papers you found. The core verifies everything. Nothing here can delete or change anything."""
@@ -90,7 +91,13 @@ def cmd_login(args, out):
             typed = input(f"A name for this computer [{label}]: ").strip()
             label = typed or label
     api = ctx.api(authed=False)
-    result = auth.login(api, out, label=label, open_browser=not args.no_browser, sleep=DEPS.sleep, clock=DEPS.clock, opener=DEPS.opener)
+    computer = machine_info.detect(ctx.paths.data_dir)
+    try:
+        plan = machine_info.budget(computer)
+    except ValueError:                                          # a bad SPACEBIO_SATELLITE_MAX_* value: describe the default budget; `run` explains the error
+        plan = machine_info.budget(computer, str(max(1, computer.cpus // 2)), "50%" if computer.ram_gb else None)
+    kinds = ((VECTOR_KIND,) if vector_work.installed() else ()) + TASK_KINDS
+    result = auth.login(api, out, label=label, machine=machine_info.profile(computer, plan), capabilities=kinds, open_browser=not args.no_browser, sleep=DEPS.sleep, clock=DEPS.clock, opener=DEPS.opener)
     where = ctx.store.set(ctx.server, result["access_token"], allow_plaintext=args.allow_plaintext_token)
     ctx.settings.default_server = ctx.server
     ctx.settings.devices[ctx.server] = Device(device_id=str(result.get("device_id", "")), label=label, token_storage=where,
@@ -176,10 +183,14 @@ def cmd_status(args, out):
     needs = {kind: machine_info.missing(need, sent) for kind, need in sorted((meta.get("task_requirements") or {}).items())}
     data.update(machine={**sent, "cpus_total": computer.cpus, "ram_total_gb": computer.ram_gb, "on_battery": battery}, can_run={k: not v for k, v in needs.items()})
     lines.append(f"This machine  {machine_info.describe(computer, plan, battery)}")
+    data["vectors_installed"] = vector_work.installed()
+    lines.append("Vectors       " + ("ready (the [vectors] extra is installed)" if data["vectors_installed"] else f"not installed; {vector_work.INSTALL_HINT}"))
     lent = me.get("processing") or {}
     data["processing"] = lent
     if lent.get("tasks"):
-        lines.append(f"Lent          {lent.get('cpu_hours', 0):g} h of processor time · {lent.get('wall_hours', 0):g} h of work in {lent['tasks']} task(s), all your computers")
+        cpu = lent.get("cpu_seconds", lent.get("cpu_hours", 0) * 3600)          # servers before 0.5.0 send hours only
+        wall = lent.get("wall_seconds", lent.get("wall_hours", 0) * 3600)
+        lines.append(f"Lent          {duration(cpu)} of processor time · {duration(wall)} of work in {lent['tasks']} task(s), all your computers")
     if needs:
         lines.append("Can run       " + " · ".join(f"{kind}: {'yes' if not lack else lack}" for kind, lack in needs.items()))
     if newer:
@@ -241,10 +252,15 @@ def cmd_run(args, out):
     except ValueError as exc:
         raise UsageError(str(exc)) from exc
     options.machine, options.pause_on_battery = machine_info.profile(computer, plan), not (args.allow_battery or os.environ.get(machine_info.ENV_ALLOW_BATTERY) == "1")
+    options.vectors = not args.no_vectors and not options.chat_only and vector_work.installed()
     machine_info.apply_threads(plan.threads)
     if not args.no_nice:
         machine_info.lower_priority()
     out.say(f"Using up to {plan.threads} of {computer.cpus} cores" + (f" and {plan.ram_gb:g} GB of memory" if plan.ram_gb else "") + " (change with --max-cpu and --max-ram).")
+    if options.vectors:
+        out.say("Meaning-search vectors: on (the papers' vectors come before new searches; turn off with --no-vectors).")
+    elif not args.no_vectors and not options.chat_only:
+        out.say(f"Meaning-search vectors: off; to lend this computer for them too, {vector_work.INSTALL_HINT}.")
     if options.chat or options.chat_only:
         try:
             chat_work.local_url(options.ollama)
@@ -271,7 +287,7 @@ def cmd_run(args, out):
     done = runner.stats
     elapsed = DEPS.clock() - began
     lines = [f"Done ({done.stopped_reason or 'finished'}) in {human_duration(elapsed)}: {done.tasks} task(s), {done.new} new paper(s), {done.completed} completed, +{done.points} points"
-             + (f", {done.rejected} rejected" if done.rejected else "") + (f", {done.chats} answer(s) written for SpaceBio" if done.chats else "")]
+             + (f", {done.rejected} rejected" if done.rejected else "") + (f", {done.chats} answer(s) written for SpaceBio" if done.chats else "") + (f", vectors for {done.vectors} paper(s)" if done.vectors else "")]
     out.result({"done": error is None, **done.as_dict(), "elapsed_s": int(elapsed), "dry_run": options.dry_run}, lines)
     if error is not None:
         raise error
@@ -477,6 +493,7 @@ def build_parser():
     p.add_argument("--max-cpu", metavar="N|P%", help="cores the work may use: a number (4) or a share (50%%); default half (or SPACEBIO_SATELLITE_MAX_CPU)")
     p.add_argument("--max-ram", metavar="GB|P%", help="memory the work may use: gigabytes (8, 8G) or a share (50%%); default half (or SPACEBIO_SATELLITE_MAX_RAM)")
     p.add_argument("--allow-battery", action="store_true", help="keep working on battery (by default a laptop waits until it is plugged in; or SPACEBIO_SATELLITE_ALLOW_BATTERY=1)")
+    p.add_argument("--no-vectors", action="store_true", help="do not compute meaning-search vectors of papers even when the [vectors] extra is installed")
     p.add_argument("--no-nice", action="store_true", help="do not lower this program's priority (by default your own work on the computer comes first)")
     p.add_argument("--chat", action="store_true", help="also write for SpaceBio with your local Ollama (scripts of videos and posts; administrators' computers only)")
     p.add_argument("--chat-only", action="store_true", help="only that: no paper searches (keep it running and SpaceBio's jobs get their scripts)")

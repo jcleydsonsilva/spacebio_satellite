@@ -33,6 +33,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "build>=1"]
+vectors = ["sentence-transformers>=2.7", "torch>=2.1"]      # embed/1: meaning-search vectors (about 2 GB)
 
 [project.urls]
 Homepage = "https://www.spacebio.space"

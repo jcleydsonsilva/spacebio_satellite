@@ -92,8 +92,13 @@ class ApiClient:
     def meta(self):
         return self._request("GET", "", auth=False)
 
-    def device_code(self, label, client_version=__version__):
-        return self._request("POST", "device/code", body={"client_name": "spacebio-satellite", "client_version": client_version, "device_label": label}, auth=False)
+    def device_code(self, label, client_version=__version__, machine=None, capabilities=None):
+        body = {"client_name": "spacebio-satellite", "client_version": client_version, "device_label": label}
+        if machine:
+            body["machine"] = dict(machine)                     # the same rounded description a claim sends: nothing that identifies the computer
+        if capabilities:
+            body["capabilities"] = list(capabilities)
+        return self._request("POST", "device/code", body=body, auth=False)
 
     def device_token(self, device_code):
         return self._request("POST", "device/token", body={"device_code": device_code}, auth=False)
@@ -139,6 +144,12 @@ class ApiClient:
 
     def chat_release(self, call_id):
         return self._request("POST", f"chat/{int(call_id)}/release", body={}, idempotent=True)
+
+    def vectors_result(self, lease_id, body):
+        return self._request("POST", f"vectors/{int(lease_id)}/result", body=body, idempotent=True)
+
+    def vectors_release(self, lease_id):
+        return self._request("POST", f"vectors/{int(lease_id)}/release", body={}, idempotent=True)
 
     def revoke(self):
         return self._request("POST", "device/revoke", body={}, idempotent=True)

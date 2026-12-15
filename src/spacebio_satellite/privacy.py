@@ -5,11 +5,13 @@ SENT = [
     "public paper records found in public databases (title, abstract, authors, journal, year, language, DOI or PubMed ID, full-text links)",
     "this program's name and version, and your operating system family (for example 'Darwin' or 'Linux')",
     "the device label you typed at login (for example 'Home laptop')",
-    ("with each request for work (0.4.0 and later), in whole numbers: the budget you allow (the cores and gigabytes of memory the work may use), "
+    ("when you log in (0.5.0 and later) and with each request for work (0.4.0 and later), in whole numbers: the budget you allow (the cores and gigabytes of memory the work may use), "
      "this computer's own cores and gigabytes of memory, the free gigabytes on the disk that holds the program's data, and the kind of graphics "
-     "acceleration ('mps', 'cuda' or 'none'), so SpaceBio only offers work this computer can do and can count the processing you lend"),
+     "acceleration ('mps', 'cuda' or 'none'), so SpaceBio only offers work this computer can do and can count the processing you lend; at login also the kinds of work this program can run"),
     ("with each batch or answer (0.4.0 and later): how long it took, the processor time this program used for it and, for --chat, how many "
      "tokens the model read and wrote"),
+    ("only when the optional [vectors] part is installed (0.5.0 and later; --no-vectors turns it off): the meaning-search vectors this computer "
+     "computed for the public paper abstracts SpaceBio sent (768 numbers per paper), how long it took and the processor time used"),
     ("only with run --chat or --chat-only (SpaceBio's administrators' computers): the text your local language model (Ollama) wrote for the request "
      "SpaceBio sent, which is built from public SpaceBio records, and how long it took"),
 ]
@@ -43,6 +45,8 @@ CONTROL = [
      "anything it writes is used, and you can stop at any time."),
     ("By default the work uses at most half the cores and half the memory, runs at a lower priority than your own programs and waits while a laptop "
      "is on battery: --max-cpu, --max-ram, --no-nice and --allow-battery change that."),
+    ("With the [vectors] part, it only runs the one model and revision written into this program (it refuses any other, so SpaceBio cannot make it "
+     "download anything else); SpaceBio re-computes a sample of the vectors, and one that does not agree counts a strike."),
     "Run with --dry-run to see exactly what would be sent, without sending it.",
 ]
 

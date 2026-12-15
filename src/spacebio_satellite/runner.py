@@ -14,7 +14,8 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-from . import CHAT_KIND, TASK_KINDS
+from . import CHAT_KIND, TASK_KINDS, VECTOR_KIND
+from . import vectors as vector_work
 from . import chat as chat_work
 from . import machine as machine_info
 from .cleaning import clean_records
@@ -57,6 +58,7 @@ class RunOptions:
     models: tuple = chat_work.DEFAULT_MODELS
     machine: dict | None = None            # the budget its owner allows (machine.profile), sent with each claim
     pause_on_battery: bool = True          # wait while the computer runs on battery
+    vectors: bool = False                  # also compute meaning-search vectors (embed/1); cli turns it on when the [vectors] extra is installed
 
 
 @dataclass
@@ -73,6 +75,7 @@ class RunStats:
     expired: int = 0
     stopped_reason: str = ""
     chats: int = 0
+    vectors: int = 0
 
     def as_dict(self):
         return dict(vars(self))
@@ -204,7 +207,7 @@ class Runner:
                 self._nap(wait)
         self.last_claim = self.clock()
         try:
-            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
+            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + ((VECTOR_KIND,) if options.vectors and not options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
             answer = self.api.claim(capabilities=kinds, focus=options.focus, focus_only=options.focus_only, skip_sources=self._active_skips(options),
                                     max_tasks=1, dry_run=options.dry_run, machine=options.machine)
         except RateLimited as exc:
@@ -239,6 +242,9 @@ class Runner:
         if task.get("kind") == CHAT_KIND and (options.chat or options.chat_only):
             stats.tasks -= 1
             return self._chat(task, options)
+        if task.get("kind") == VECTOR_KIND and options.vectors:
+            stats.tasks -= 1
+            return self._vectors(task, options)
         if task.get("kind") not in TASK_KINDS:
             return self._release(task, "unsupported_kind", f"kind {task.get('kind')}", options)
         source = get_source(source_name)
@@ -329,6 +335,33 @@ class Runner:
         if "error" not in answer:
             self.stats.chats += 1
             self.out.stamp(f"wrote for SpaceBio: model call {cid} · {answer['model']} · {answer['seconds']:.0f} s")
+        return None
+
+    def _vectors(self, task, options):
+        """Meaning-search vectors for a handful of papers: the model runs here, the core re-computes a sample before saving them."""
+        lid, count = task.get("id"), len(task.get("items") or [])
+        if not getattr(self, "_model_said", False):
+            self.out.stamp("loading the meaning-search model (the first time it is downloaded, about 420 MB)")
+            self._model_said = True
+        machine = options.machine or {}
+        try:
+            body = vector_work.run(task, gpu=machine.get("gpu"), threads=machine.get("cpus"), clock=self.clock, cpu_clock=self.cpu_clock)
+        except (vector_work.VectorsRefused, vector_work.VectorsFailed) as exc:
+            self.out.warn(f"vectors {lid}: {exc}")
+            if isinstance(exc, vector_work.VectorsFailed) and not vector_work.installed():
+                options.vectors = False                            # do not ask for this work again in this run
+            try:
+                self.api.vectors_release(lid)
+            except (ApiError, NetworkError):
+                pass
+            return None
+        try:
+            self.api.vectors_result(lid, body)
+        except (ApiError, NetworkError) as exc:
+            self.out.warn(f"could not send the vectors of lease {lid} ({exc}); the papers go back to the queue")
+            return None
+        self.stats.vectors += count
+        self.out.stamp(f"vectors for {count} paper(s) · {body['seconds']:.0f} s · sent for checking")
         return None
 
     def _release(self, task, reason, detail, options):

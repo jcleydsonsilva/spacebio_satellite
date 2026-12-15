@@ -19,10 +19,10 @@ def check_client_version(meta: dict) -> None:
         raise UpgradeRequired("upgrade_required", f"This program is version {__version__}; the server needs {minimum} or newer.")
 
 
-def login(api, out, *, label, open_browser=True, sleep=time.sleep, clock=time.monotonic, opener=webbrowser.open):
+def login(api, out, *, label, machine=None, capabilities=None, open_browser=True, sleep=time.sleep, clock=time.monotonic, opener=webbrowser.open):
     """Run the device flow. Returns the dict of ``/device/token`` (access_token, expires_at, device_id, scopes)."""
     check_client_version(api.meta())
-    grant = api.device_code(label)
+    grant = api.device_code(label, machine=machine, capabilities=capabilities)
     uri = grant.get("verification_uri_complete") or grant.get("verification_uri") or ""
     out.say("To connect this computer to SpaceBio:")
     out.say(f"  1. Open  {grant.get('verification_uri', uri)}")

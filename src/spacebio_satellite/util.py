@@ -7,6 +7,17 @@ from datetime import datetime, timezone
 _DURATION = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
 
 
+def duration(seconds) -> str:
+    """``"2 h 15 min"``, ``"12 min"``, ``"40 s"``: small totals are not shown as "0 h"."""
+    seconds = int(round(float(seconds or 0)))
+    if seconds < 60:
+        return f"{seconds} s"
+    hours, minutes = divmod(seconds // 60, 60)
+    if not hours:
+        return f"{minutes} min"
+    return f"{hours:,} h {minutes} min" if minutes else f"{hours:,} h"
+
+
 def parse_version(text) -> tuple:
     """'0.10.2' -> (0, 10, 2). Missing parts count as 0; anything that is not a number is ignored."""
     nums = [int(n) for n in re.findall(r"\d+", str(text or ""))[:3]]

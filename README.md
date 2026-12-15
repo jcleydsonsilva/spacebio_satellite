@@ -37,6 +37,14 @@ pip install -e ".[dev]"
 
 Two commands are installed and are identical: `spacebio-satellite` and the short `sbsat`.
 
+**Optional: meaning-search vectors.** To lend the computer for the papers' vectors too (task `embed/1`), install the `vectors` extra. It adds PyTorch and sentence-transformers (about 2 GB) and needs 2 cores, 3 GB of memory and 3 GB of free disk:
+
+```bash
+pipx install "spacebio-satellite[vectors] @ git+https://github.com/jcleydsonsilva/spacebio_satellite"
+# or, in an environment that already has the program
+pip install "spacebio-satellite[vectors] @ git+https://github.com/jcleydsonsilva/spacebio_satellite"
+```
+
 ## First steps
 
 ```bash
@@ -104,6 +112,10 @@ It also sends the computer's own cores and memory (whole numbers), and with each
 The threads of the numeric libraries (OpenMP, BLAS, Accelerate, MKL, PyTorch) are capped to the cores you allow, and with `--chat` Ollama is told the same (`num_thread`), so the program never takes more of the processor than you gave it.
 
 With no limit given, `run` works until you press **Ctrl-C**. The first Ctrl-C finishes cleanly (the task in hand is given back and nothing is lost); a second one stops at once.
+
+### Meaning-search vectors
+
+With the `vectors` extra installed, `run` also offers `embed/1` (turn it off with `--no-vectors`): SpaceBio lends a handful of papers that have no vector yet, the program reads their public abstracts with the S-BioBert model and sends back the vectors (768 numbers per paper). This work comes before new paper searches. The program runs **only** the model and revision written into it and refuses a task that names any other, so SpaceBio can never make it download something else; the model (about 420 MB) is downloaded from Hugging Face the first time. SpaceBio re-computes a sample of every lease before saving anything, and one vector that does not agree counts a strike. It uses the cores you allow and the graphics acceleration it found (`mps`, `cuda`).
 
 ### Scripts
 
@@ -206,7 +218,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 ## Roadmap (not implemented)
 
-The contract reserves `complete/1` (fill in missing abstracts or identifiers), `embed/1` (compute meaning vectors on your machine, for trusted contributors only, with a sample re-checked by the core) and `mirror/1` (shards of the research-data mirrors). This version runs `harvest/1` only and gives back any other kind it is handed.
+The contract reserves `complete/1` (fill in missing abstracts or identifiers) and `mirror/1` (shards of the research-data mirrors). This version runs `harvest/1`, `embed/1` (with the `vectors` extra) and, on administrators' computers, `chat/1`, and gives back any other kind it is handed.
 
 ## License
 

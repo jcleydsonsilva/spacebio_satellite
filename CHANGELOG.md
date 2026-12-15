@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 (2026-12-15)
+
+Contract v1, additive kind `embed/1`.
+
+* **Meaning-search vectors.** With the optional extra installed (`pip install "spacebio-satellite[vectors]"`, PyTorch and sentence-transformers, about 2 GB), the program also offers `embed/1`: SpaceBio lends a handful of papers that have no vector yet, the program turns their public abstracts into vectors with the S-BioBert model and sends them back. SpaceBio re-computes a sample before saving them. These come before new paper searches. `--no-vectors` turns it off; without the extra nothing changes.
+* **Only the pinned model.** The program runs exactly one model at one revision, written into the program, and refuses a task that names any other, so the server can never make your computer download something else. The model (about 420 MB) is downloaded from Hugging Face the first time.
+* It uses the cores you allow (`--max-cpu`) and the graphics acceleration it found (`mps`, `cuda`), falling back to the processor if that fails.
+* Paper searches now reach back to **1950**: the server shares the historical collection with the satellites, oldest years first. Nothing to change on your side.
+* `status` says whether the vectors part is installed; `privacy` lists what it sends.
+* `status` shows small totals in minutes and seconds ("13 s of processor time"), not "0 h".
+* A Keychain entry for the same server left by another copy of the program (macOS error -25244) is replaced instead of stopping the login; if the Keychain still refuses, the message says which entry to delete.
+* **`login` describes the computer.** With the login request it sends the same rounded description as a request for work (cores, memory, the default budget, free disk, acceleration) and the kinds of work it can run. The approval page shows them, and SpaceBio stores them with the new device and its name.
+
 ## 0.4.0 (2026-12-15)
 
 Contract v1, additive: `machine` in the claim, `cpu_seconds` in a batch, `tokens` in a model answer.

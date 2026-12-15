@@ -124,7 +124,7 @@ def test_status_shows_the_machine_and_what_it_can_run(logged_in, capsys, monkeyp
     assert "harvest/1: yes" in out and "chat/1: needs 4 cores (you allow 2), 12 GB of memory (you allow 4)" in out
     assert main(["--json", "status"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["can_run"] == {"chat/1": False, "harvest/1": True} and data["machine"]["cpus_total"] == 4
+    assert data["can_run"] == {"chat/1": False, "embed/1": True, "harvest/1": True} and data["machine"]["cpus_total"] == 4
 
 
 # ---------------------------------------------------------------------------------------------------- counting what was lent
@@ -158,4 +158,10 @@ def test_the_tokens_ollama_counted_go_back_with_the_answer():
 def test_status_shows_what_all_your_computers_lent(logged_in, capsys):
     logged_in.processing = {"tasks": 34, "wall_hours": 20.1, "cpu_hours": 12.3, "records": 9000, "tokens": 0, "by_kind": {}}
     assert main(["status"]) == 0
-    assert "Lent          12.3 h of processor time · 20.1 h of work in 34 task(s)" in capsys.readouterr().out
+    assert "Lent          12 h 18 min of processor time · 20 h 6 min of work in 34 task(s)" in capsys.readouterr().out
+
+
+def test_status_shows_small_totals_in_minutes_not_zero_hours(logged_in, capsys):
+    logged_in.processing = {"tasks": 4, "wall_hours": 0.0, "cpu_hours": 0.0, "wall_seconds": 87.0, "cpu_seconds": 13.4, "records": 9, "tokens": 0, "by_kind": {}}
+    assert main(["status"]) == 0
+    assert "Lent          13 s of processor time · 1 min of work in 4 task(s)" in capsys.readouterr().out

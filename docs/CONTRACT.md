@@ -97,6 +97,8 @@ POST /device/code
        "expires_in": 600, "interval": 5}
 ```
 
+Since 0.5.0 the program also sends, optionally, `"machine"` (the same rounded object as a claim, 2.4) and `"capabilities"` (the kinds it can run, for example `["embed/1", "harvest/1"]`). The core keeps only known keys and kinds, shows them on the approval page ("Computer", "Can do") and copies them to the new device, so each device is stored with the computer it was connected from. Both stay optional: an older program logs in as before.
+
 The person opens the page (already signed in with Google), sees the consent text (section 9), optionally edits the device name and approves. Then:
 
 ```
@@ -257,7 +259,7 @@ A Satellites page for administrators (`/manage/automation/satellites/`, menu ent
 ## 7. Reserved for later phases (not part of v1 work)
 
 * `complete/1` task: fill missing abstract, authors or identifiers of given papers (feeds "Complete paper records").
-* `embed/1` task and `vector/1` record `{"id", "model", "revision", "dim", "encoding": "f16le-base64", "values"}`. Accepted **only** from `trusted` or higher, only when `model`, `revision` and `dim` match the advertised `embedding`, and a sample is recomputed by the core and compared by cosine similarity (threshold to be measured on real data; a miss is a strike).
+* ~~`embed/1` task and `vector/1` record~~: implemented differently in 11f (plain numbers in JSON; open to every tier, with a bigger re-computed sample for newcomers instead of trusted-only).
 * `mirror/1` tasks for the research data mirrors (OSDR, GEO, …), sharded by accession.
 * `webhook`/push notifications: not planned; clients poll.
 
@@ -334,6 +336,22 @@ The production server has no language model. A satellite run with `--chat` (or `
 * A model answer may carry `"tokens": {"prompt": 812, "output": 344}`, Ollama's own counts (`prompt_eval_count`, `eval_count`). Its processor time is estimated by the core as `seconds x cores allowed`, because Ollama is another program that uses every thread it is given (`num_thread`).
 * The core keeps one `SatelliteWork` row per new batch (accepted or given back: the time was spent either way; a resent batch is a duplicate and is not counted again) and per accepted model answer: kind, task, times, `wall_seconds`, `cpu_seconds`, `cpu_estimated`, the cores allowed, the machine as sent, records, tokens. Every number comes from the program, so each is clamped: a time without an offset or that ends before it starts counts 0, a task counts at most 6 h (scripts 2 h), and the processor time at most the time multiplied by the computer's cores. It is a count of what was lent, not proof of it.
 * `GET /me` answers `"processing": {"tasks", "wall_hours", "cpu_hours", "records", "tokens", "by_kind": {...}}` for all the person's computers; the panel shows the totals overall, per member and per computer.
+
+### 11e. Papers since 1950, shared with the server's own collection (no change for the program)
+
+* The pool of `harvest/1` tasks now starts in **1950** (it started in 2010), one task per keyword, database and year, the same periods the server's nightly `backfill_history` searches. Tasks of the same priority are handed out **oldest period first**; the server's job goes newest first, so the two meet in the middle.
+* Whoever does a period first spares the other. The server skips a database whose task for every keyword and every year of a window is done, and before it searches a window itself it closes the pending tasks of that window (`done_by = "server"`; given back if its run fails or is retried). Periods the server already finished are closed the same way at the start of each run. Tasks an administrator reserved for somebody are never closed.
+
+### 11f. `embed/1`: meaning-search vectors, additive
+
+* A program that lists `"embed/1"` in `capabilities` may be lent a handful of papers that have no meaning-search vector yet, **before** any new paper search (and after `chat/1` for administrators). It is not offered to a computer that allows less than 2 cores, 3 GB of memory and 3 GB of free disk (`task_requirements`), nor when the administrators switch `SATELLITE_VECTORS` off.
+* The task: `{"id": 17, "kind": "embed/1", "pipeline": "Vectors", "lease_until": "...", "model": {"name": "pritamdeka/S-BioBert-snli-multinli-stsb", "revision": "21e0a553d5ef08802bacbd8331dfb93b5299c151", "dim": 768, "normalize": true}, "items": [{"id": "10.1016/...", "text": "..."}], "result_path": "vectors/17/result", "release_path": "vectors/17/release"}`. Up to 64 papers (`SATELLITE_VECTOR_BATCH`); the text is the abstract, or the title when there is none, cut at 20,000 characters. The lease lasts 20 minutes and no two computers are lent the same paper.
+* The program runs **only** the model and revision it knows (the official client hard-codes them) and refuses any other, so the core can never make a computer download something else. `GET /` publishes the pinned revision in `embedding.revision`.
+* `POST vectors/{id}/result` with `{"vectors": [{"id": "...", "vector": [768 numbers]}], "model": "...", "revision": "...", "seconds": 8.1, "cpu_seconds": 30.2}` answers `202 {"accepted": true, "status": "checking"}`. Every paper of the lease must be there, each vector 768 finite numbers of length 1 (± 0.01), or `422 invalid_request`. `POST vectors/{id}/release` gives the papers back without blame.
+* Nothing is saved as sent. The job of every minute (`process_satellite_batches`) re-computes a sample on the server (a newcomer's: a quarter of the papers; trusted: a tenth; veteran: a twentieth; at least two) and compares by cosine similarity. Every sampled vector must agree at `SATELLITE_VECTOR_MIN_SIMILARITY` (0.995; the same model on another computer gives more than 0.9999), or the whole lease is refused, costs a **strike**, and the papers are lent again. A paper whose text changed meanwhile is skipped.
+* Accepted vectors count as work (`SatelliteWork`, kind `embed/1`, `records` = vectors saved, processor time as measured by the program). They earn no points.
+* While a computer that offered `embed/1` asked for work in the last 30 minutes (`SATELLITE_VECTOR_ONLINE_SECONDS`) and `SATELLITE_VECTOR_DEFER` is on, the server's collection of papers since 1950 leaves the vectors of the papers it adds to satellites. The weekly `paper-vectors` job still embeds whatever is left, so no paper waits more than a week.
+* What leaves the computer for this kind: the vectors, how long it took and the processor time. The texts come from SpaceBio and are public abstracts.
 
 ### Invitations and the administrator's approval of a login (website only, not part of the API)
 

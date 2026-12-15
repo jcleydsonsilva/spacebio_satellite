@@ -83,9 +83,12 @@ class MockCore:
         self.source_status = {}                        # source name -> HTTP status to answer (429, 503...)
         self.fail = []                                 # [{"match": "tasks/claim", "status": 503, "times": 1}]
         self.claim_reason = "no_tasks"
+        self.vector_results = {}                           # lease id: the body the program sent
+        self.vector_released = []
         self.claim_refused = {}
         self.processing = {"tasks": 0, "wall_hours": 0, "cpu_hours": 0, "records": 0, "tokens": 0, "by_kind": {}}   # what GET /me says was lent                        # {kind: what the machine lacks}, sent with an empty claim (as the core does for "machine_too_small")
-        self.task_requirements = {"harvest/1": {"cpus": 1, "ram_gb": 0.5, "disk_free_gb": 0.5}, "chat/1": {"cpus": 4, "ram_gb": 12, "disk_free_gb": 1}}
+        self.task_requirements = {"harvest/1": {"cpus": 1, "ram_gb": 0.5, "disk_free_gb": 0.5}, "chat/1": {"cpus": 4, "ram_gb": 12, "disk_free_gb": 1},
+                                  "embed/1": {"cpus": 2, "ram_gb": 3, "disk_free_gb": 3}}
         self.paging_needs_key = set()                  # source names that answer 401 beyond the first page, like OpenAlex does without a key
         self.ignore_capabilities = False               # True: hand out kinds the client did not list (to test its refusal)
         self.lease_minutes = 15
@@ -119,6 +122,14 @@ class MockCore:
 
     def add_task(self, source="europepmc", **kw):
         task = self.make_task(source, task_id=kw.pop("task_id", len(self.tasks) + len(self.claimed) + 1), **kw)
+        self.tasks.append(task)
+        return task
+
+    def add_vectors(self, items, lease_id=900, model=None):
+        """A vectors lease (embed/1) of ``items`` ([{"id", "text"}])."""
+        task = {"id": lease_id, "kind": "embed/1", "pipeline": "Vectors", "items": list(items),
+                "model": model or {"name": "pritamdeka/S-BioBert-snli-multinli-stsb", "revision": "21e0a553d5ef08802bacbd8331dfb93b5299c151", "dim": 768, "normalize": True},
+                "result_path": f"vectors/{lease_id}/result", "release_path": f"vectors/{lease_id}/release"}
         self.tasks.append(task)
         return task
 
@@ -206,7 +217,7 @@ class MockCore:
                                       "embedding": {"model": "test-model", "revision": "r1", "dim": 768}})
         if path == "device/code" and method == "POST":
             code = secrets.token_hex(16)
-            self.device_codes[code] = {"polls": 0, "label": (body or {}).get("device_label", "")}
+            self.device_codes[code] = {"polls": 0, "label": (body or {}).get("device_label", ""), "machine": (body or {}).get("machine"), "capabilities": (body or {}).get("capabilities")}
             return self.send(h, 200, {"device_code": code, "user_code": "WDJB-MJHT", "verification_uri": self.url + "/satellite/activate/",
                                       "verification_uri_complete": self.url + "/satellite/activate/?code=WDJB-MJHT", "expires_in": 600, "interval": 1})
         if path == "device/token" and method == "POST":
@@ -263,6 +274,13 @@ class MockCore:
         m = re.match(r"^tasks/(\d+)/(heartbeat|release|batches)$", path)
         if m and method == "POST":
             return self.task_action(h, token, int(m.group(1)), m.group(2), body or {}, extra)
+        m = re.match(r"^vectors/(\d+)/(result|release)$", path)
+        if m and method == "POST":
+            if m.group(2) == "result":
+                self.vector_results[int(m.group(1))] = body
+                return self.send(h, 202, {"accepted": True, "lease_id": int(m.group(1)), "status": "checking"}, extra)
+            self.vector_released.append(int(m.group(1)))
+            return self.send(h, 200, {"released": True, "lease_id": int(m.group(1))}, extra)
         m = re.match(r"^batches/([\w-]+)$", path)
         if m and method == "GET":
             return self.batch_status(h, m.group(1), extra)
@@ -291,13 +309,16 @@ class MockCore:
         skip = set(body.get("skip_sources") or [])
         caps = set(body.get("capabilities") or [])
         for task in self.tasks:
-            if task["source"] in skip or (not self.ignore_capabilities and task["kind"] not in caps):
+            if task.get("source") in skip or (not self.ignore_capabilities and task["kind"] not in caps):
                 continue
             if body.get("dry_run"):
                 peek = dict(task)
                 peek["lease_until"] = None
                 return self.send(h, 200, {"tasks": [peek], "limits": limits}, extra)
             self.tasks.remove(task)
+            if task["kind"] == "embed/1":
+                task["lease_until"] = _iso(datetime.now(timezone.utc) + timedelta(minutes=20))
+                return self.send(h, 200, {"tasks": [task], "limits": limits}, extra)
             self._lease_fields(task)
             self.claimed[task["id"]] = task
             return self.send(h, 200, {"tasks": [task], "limits": limits}, extra)

@@ -234,7 +234,7 @@ def test_a_database_that_is_down_is_released_as_unavailable(rig, core):
 
 def test_a_task_of_a_kind_this_client_does_not_know_is_given_back(rig, core):
     core.ignore_capabilities = True
-    core.add_task("europepmc", kind="embed/1")
+    core.add_task("europepmc", kind="unknown/9")
     rig.run(max_tasks=1)
     assert core.released[0]["reason"] == "unsupported_kind" and core.source_log == []
 

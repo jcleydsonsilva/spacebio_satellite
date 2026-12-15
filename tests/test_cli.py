@@ -50,6 +50,43 @@ def test_login_remembers_the_device_without_the_token(served, fake_time, memory_
     assert secret not in settings_text and oct(stat.S_IMODE(os.stat(get_paths().settings_file).st_mode)) == "0o600"
 
 
+def test_login_describes_the_computer_so_the_device_is_stored_with_it(served, fake_time, memory_keyring, monkeypatch):
+    from spacebio_satellite import vectors
+    monkeypatch.setattr(vectors, "installed", lambda: True)
+    main(["login", "--no-browser", "--label", "Home laptop"])
+    sent = next(iter(served.device_codes.values()))
+    assert sent["label"] == "Home laptop" and sent["capabilities"] == ["embed/1", "harvest/1"]
+    assert {"cpus", "cpus_total", "gpu"} <= set(sent["machine"]) and sent["machine"]["cpus"] <= sent["machine"]["cpus_total"]
+    assert not {"hostname", "serial", "model", "on_battery"} & set(sent["machine"])       # nothing that identifies the computer
+
+
+def test_a_keychain_entry_another_copy_of_the_program_owns_is_replaced(served, fake_time, memory_keyring, monkeypatch):
+    from keyring.errors import PasswordSetError
+    real_set, calls = memory_keyring.set_password, []
+
+    def owned_by_another_copy(service, username, password):              # macOS -25244: only the program that saved it may change it
+        calls.append(username)
+        if (service, username) in memory_keyring.items and len(calls) == 1:
+            raise PasswordSetError("Can't store password on keychain: (-25244, 'Unknown Error')")
+        real_set(service, username, password)
+
+    memory_keyring.items[("spacebio-satellite", served.url)] = "sbsat_old"
+    monkeypatch.setattr(memory_keyring, "set_password", owned_by_another_copy)
+    assert main(["login", "--no-browser", "--label", "Home laptop"]) == 0
+    assert memory_keyring.items[("spacebio-satellite", served.url)] != "sbsat_old" and len(calls) == 2
+
+
+def test_when_the_keychain_still_refuses_the_advice_says_what_to_delete(served, fake_time, memory_keyring, monkeypatch, capsys):
+    from keyring.errors import PasswordSetError
+
+    def refuse(service, username, password):
+        raise PasswordSetError("Can't store password on keychain: (-25244, 'Unknown Error')")
+    monkeypatch.setattr(memory_keyring, "set_password", refuse)
+    assert main(["login", "--no-browser", "--label", "Home laptop"]) != 0
+    err = capsys.readouterr().err
+    assert "Keychain Access" in err and "spacebio-satellite" in err and "--allow-plaintext-token" in err
+
+
 def test_login_in_json_mode_prints_events_and_a_result(served, fake_time, capsys):
     assert main(["--json", "login", "--no-browser", "--label", "x"]) == 0
     lines = json_lines(capsys.readouterr().out)

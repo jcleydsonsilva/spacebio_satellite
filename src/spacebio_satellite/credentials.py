@@ -67,8 +67,16 @@ class TokenStore:
                 keyring.set_password(SERVICE, server, token)
                 return "keyring"
             except KeyringError as exc:
+                # An entry for this server saved by another copy of the program (another Python, another install) may belong to that copy, and the
+                # macOS Keychain lets only its owner change it (error -25244). Our own old token is worthless now: remove it and try once more.
+                try:
+                    keyring.delete_password(SERVICE, server)
+                    keyring.set_password(SERVICE, server, token)
+                    return "keyring"
+                except KeyringError:
+                    pass
                 if not allow_plaintext:
-                    raise ConfigError(f"The credential manager refused to store the token ({exc}).", hint=self._advice()) from exc
+                    raise ConfigError(f"The credential manager refused to store the token ({exc}).", hint=self._advice(blocked=True)) from exc
         elif not allow_plaintext:
             raise ConfigError("No secure credential manager is available on this computer, so the token cannot be stored safely.", hint=self._advice())
         data = self._file_read()
@@ -101,6 +109,8 @@ class TokenStore:
         return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
 
     @staticmethod
-    def _advice() -> str:
-        return ("Options: install/unlock a system keyring; or set the SPACEBIO_SATELLITE_TOKEN environment variable; "
+    def _advice(blocked=False) -> str:
+        first = (f"An older entry saved by another copy of this program is probably in the way: open Keychain Access, search for "
+                 f"'{SERVICE}', delete the entry for this server and run login again. Other options: " if blocked else "Options: ")
+        return (first + "install/unlock a system keyring; or set the SPACEBIO_SATELLITE_TOKEN environment variable; "
                 "or run login with --allow-plaintext-token (the token is then kept in a file only you can read).")
