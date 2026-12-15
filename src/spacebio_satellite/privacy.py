@@ -5,6 +5,8 @@ SENT = [
     "public paper records found in public databases (title, abstract, authors, journal, year, language, DOI or PubMed ID, full-text links)",
     "this program's name and version, and your operating system family (for example 'Darwin' or 'Linux')",
     "the device label you typed at login (for example 'Home laptop')",
+    ("only with run --chat or --chat-only (SpaceBio's administrators' computers): the text your local language model (Ollama) wrote for the request "
+     "SpaceBio sent, which is built from public SpaceBio records, and how long it took"),
 ]
 NOT_SENT = [
     ("your IP address is not kept with your account or your contributions (like any website, SpaceBio's servers and the protection layer in front of them see it "
@@ -30,6 +32,8 @@ CONTROL = [
     "Withdrawing consent disconnects every computer at once. 'Delete my contribution data' also removes your profile, points and submissions. The papers stay: they are public records.",
     "Three strikes (records that do not match the source) switch contributions off for your whole account, browser included.",
     "This program only ever adds records. It cannot delete, merge or edit anything, and it never posts anything anywhere.",
+    ("With --chat, it only talks to the Ollama on this computer and only runs the models you allow (--model); SpaceBio checks every answer before "
+     "anything it writes is used, and you can stop at any time."),
     "Run with --dry-run to see exactly what would be sent, without sending it.",
 ]
 

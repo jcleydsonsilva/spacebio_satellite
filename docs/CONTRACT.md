@@ -123,7 +123,7 @@ Token facts:
   "status": "active",
   "tier": "newcomer",
   "trust": 4,
-  "points_total": 120, "points_today": 30, "daily_points": 400, "points_left": 370,
+  "points_total": 120, "points_today": 30, "daily_points": 10000, "points_left": 9970,
   "tasks_last_hour": 2, "max_tasks_per_hour": 30,
   "focus": ["radiation", "microgravity"],
   "device": {"id": "uuid", "label": "Home laptop", "created_at": "...", "expires_at": "...", "approval": "approved"},
@@ -221,6 +221,8 @@ Limits: `title` 15 to 500 characters; `abstract` 15,000; `authors` 2,000; `journ
 
 ## 3. Quotas and trust tiers
 
+`daily_points` is **this person's own** cap for the day, not one number for everybody: it grows with trust (10000 for a new contributor, 50000 from trust 20, 200000 from trust 200, each a server setting), so read it from `GET /me` instead of assuming a value. At 10 points a new paper those are 1,000, 5,000 and 20,000 new papers a day. The day ends at **midnight in New York** (daylight saving time included), not at UTC midnight; every timestamp in the API stays in UTC. One new paper is worth 10 points, a completed one 2, a task 1; a paper added after the cap is reached is still kept and counts as added, it just earns 0.
+
 One ledger and one **daily points cap per person**, shared by browser and every device (so extra computers do not multiply the cap and the ranking stays fair). Values below are the current `contrib` numbers; the `veteran` tier is a first guess and is configuration (see section 10).
 
 | Tier | Trust | Verification sample of new records | Tasks per hour |
@@ -305,6 +307,15 @@ Everything here is additive: a client written to sections 1 to 10 keeps working.
 * **Retention.** The records of a batch are removed from the database as soon as it is settled; verdict rows are kept 90 days; login attempts 2 days.
 * **Login page.** `/satellite/activate/` shows what is asking (computer name, operating-system family, program version, age) and warns to approve only a login the person started. Approving is where the satellite consent is given (a person who already agreed is not asked again). Withdrawing consent, or "Delete my contribution data" on either page, disconnects every computer at once.
 * **Where it is configured:** *Environment keys* (group "Satellites"): install command and source address shown to members, token lifetime and the veteran numbers. *Satellites tab*: the global switch and the minimum and latest program versions.
+
+### 11b. `chat/1`: language-model work (scripts), additive
+
+The production server has no language model. A satellite run with `--chat` (or `--chat-only`) adds `"chat/1"` to `capabilities`; the core hands this kind **only to devices of superusers** (what the model writes becomes public posts after the core's checks), approved and not revoked, while `SATELLITE_SCRIPTS` is on.
+
+* `claim` answers `{"tasks": [{"id": 41, "kind": "chat/1", "pipeline": "Scripts", "lease_until": "...", "model": "gemma3:12b", "payload": {<the exact body of Ollama's /api/chat>}, "result_path": "chat/41/result", "release_path": "chat/41/release"}]}`. With nothing waiting, a client that offers only `chat/1` gets `no_tasks` with `retry_after: 5`. Model work is offered before harvest work and is not counted in points or limits. Every claim marks the device as online for model work (`chat_seen_at`); the core only queues a call when one was online in the last `SATELLITE_CHAT_ONLINE_SECONDS` (180).
+* `POST chat/{id}/result` `{"content": "<the model's text>", "model": "gemma3:12b", "seconds": 41.2}` → `{"accepted": true}`; or `{"error": {"code": "model_unavailable | refused", "message": "..."}}`: the call goes back to the queue, and fails after `SATELLITE_CHAT_MAX_ATTEMPTS` (2). A call not leased to this device answers `409 task_not_yours_or_expired`. `POST chat/{id}/release` gives it back.
+* The client runs the payload **only** on the Ollama of its own computer (127.0.0.1 / localhost), **only** for models the person allowed (`--model`, default `gemma3:12b`; the core allows `SATELLITE_CHAT_MODELS`), refuses unknown payload fields, and never acts on the text: it only sends it back. The core keeps every check of the script (numbers, names, length, the verify pass), exactly as with a local model.
+* Leases last `SATELLITE_CHAT_LEASE_MINUTES` (10); calls are deleted after a day.
 
 ### Invitations and the administrator's approval of a login (website only, not part of the API)
 

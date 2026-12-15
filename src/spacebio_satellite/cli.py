@@ -12,6 +12,7 @@ import webbrowser
 from dataclasses import dataclass
 
 from . import RECORD_SCHEMAS, TASK_KINDS, __version__, auth
+from . import chat as chat_work
 from .api import ApiClient
 from .config import ENV_TOKEN, Device, Paths, Settings, get_paths, resolve_server
 from .credentials import TokenStore, keyring_description, keyring_is_secure
@@ -214,7 +215,14 @@ def cmd_run(args, out):
     auth.check_client_version(api.meta())
     options = RunOptions(duration=duration, max_tasks=args.max_tasks, once=args.once, dry_run=args.dry_run, show_payload=args.show_payload,
                          focus=_split_words(args.focus) or None, focus_only=args.focus_only, skip_sources=_split_words(args.skip_source),
-                         wait_verdict=not args.no_wait, max_batch_records=args.max_batch_records)
+                         wait_verdict=not args.no_wait, max_batch_records=args.max_batch_records,
+                         chat=bool(args.chat), chat_only=bool(args.chat_only), ollama=args.ollama or chat_work.DEFAULT_OLLAMA,
+                         models=tuple(_split_words(args.model)) or chat_work.DEFAULT_MODELS)
+    if options.chat or options.chat_only:
+        try:
+            chat_work.local_url(options.ollama)
+        except chat_work.ChatRefused as exc:
+            raise UsageError(str(exc)) from exc
     if options.dry_run and options.max_tasks is None:
         options.max_tasks = 1
     if not options.dry_run and options.max_tasks is None and duration is None and not options.once:
@@ -236,7 +244,7 @@ def cmd_run(args, out):
     done = runner.stats
     elapsed = DEPS.clock() - began
     lines = [f"Done ({done.stopped_reason or 'finished'}) in {human_duration(elapsed)}: {done.tasks} task(s), {done.new} new paper(s), {done.completed} completed, +{done.points} points"
-             + (f", {done.rejected} rejected" if done.rejected else "")]
+             + (f", {done.rejected} rejected" if done.rejected else "") + (f", {done.chats} answer(s) written for SpaceBio" if done.chats else "")]
     out.result({"done": error is None, **done.as_dict(), "elapsed_s": int(elapsed), "dry_run": options.dry_run}, lines)
     if error is not None:
         raise error
@@ -439,6 +447,10 @@ def build_parser():
     p.add_argument("--skip-source", action="append", metavar="SOURCE", help="never take tasks for this database (europepmc, pubmed, crossref, openalex)")
     p.add_argument("--no-wait", action="store_true", help="do not wait for the verdict after sending (collected on the next run)")
     p.add_argument("--max-batch-records", type=int, metavar="N", help="send at most N records per batch (the server's limit still applies)")
+    p.add_argument("--chat", action="store_true", help="also write for SpaceBio with your local Ollama (scripts of videos and posts; administrators' computers only)")
+    p.add_argument("--chat-only", action="store_true", help="only that: no paper searches (keep it running and SpaceBio's jobs get their scripts)")
+    p.add_argument("--ollama", metavar="URL", help=f"your Ollama address, on this computer (default {chat_work.DEFAULT_OLLAMA})")
+    p.add_argument("--model", action="append", metavar="NAME", help=f"models SpaceBio may ask for (default {', '.join(chat_work.DEFAULT_MODELS)}; comma separated; repeatable)")
 
     p = add("focus", "show or set the topics you prefer (kept on your account)")
     p.add_argument("keywords", nargs="*", help="keywords to prefer, for example: radiation microgravity")

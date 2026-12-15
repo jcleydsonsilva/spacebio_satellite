@@ -14,7 +14,7 @@ from spacebio_satellite.errors import ConfigError
 
 # ---------------------------------------------------------------------------------------------------- server addresses
 @pytest.mark.parametrize("given,expected", [
-    ("spacebio.space", "https://spacebio.space"), ("https://SpaceBio.Space/", "https://spacebio.space"), ("http://localhost:8000", "http://localhost:8000"),
+    ("spacebio.space", "https://www.spacebio.space"), ("https://SpaceBio.Space/", "https://www.spacebio.space"), ("www.spacebio.space", "https://www.spacebio.space"), ("http://localhost:8000", "http://localhost:8000"),
     ("http://127.0.0.1:8765/", "http://127.0.0.1:8765"), ("  https://example.org  ", "https://example.org"),
 ])
 def test_normalise_server(given, expected):

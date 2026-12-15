@@ -96,6 +96,25 @@ With no limit given, `run` works until you press **Ctrl-C**. The first Ctrl-C fi
 
 `--json` prints one JSON object per line on stdout: events (`login_code`, `batch`, `dry_run`) and a final result. Messages for humans go to stderr as usual. Combine with the exit codes below.
 
+## Writing scripts for SpaceBio (administrators only)
+
+SpaceBio's server has no language model. An administrator's computer with [Ollama](https://ollama.com) can write the scripts of its videos and posts:
+
+```bash
+ollama pull gemma3:12b
+spacebio-satellite run --chat-only            # keep it running; SpaceBio's jobs send work when they need a script
+spacebio-satellite run --chat --for 2h        # scripts and paper searches
+```
+
+| Option | Meaning |
+|---|---|
+| `--chat` | Also take language-model work (`chat/1`). The server gives it only to administrators' computers. |
+| `--chat-only` | Only that: no paper searches. |
+| `--ollama URL` | Your Ollama, which must be on this computer (default `http://127.0.0.1:11434`). |
+| `--model NAME` | Models SpaceBio may ask for (default `gemma3:12b`; repeatable). Any other model is refused. |
+
+The program runs the exact request SpaceBio sends on your local Ollama and sends back only the model's text; SpaceBio checks every script before it is used.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -123,7 +142,7 @@ If your machine has no usable keyring (a headless server, a container) `login` r
 
 | Variable | Use |
 |---|---|
-| `SPACEBIO_SATELLITE_URL` | The server (default `https://spacebio.space`). Plain `http://` is accepted only for `localhost`. |
+| `SPACEBIO_SATELLITE_URL` | The server (default `https://www.spacebio.space`; `spacebio.space` means the same). Plain `http://` is accepted only for `localhost`. |
 | `SPACEBIO_SATELLITE_TOKEN` | A token to use instead of the keyring (headless machines). |
 | `SPACEBIO_SATELLITE_HOME` | Keep config and data in one folder (portable use, tests, demos). |
 | `OPENALEX_API_KEY` | Your own free OpenAlex key. **OpenAlex now needs one to read more than the first page of a search.** Without it the program still contributes the first page and tells you so. Get one at <https://openalex.org/settings/api>. |

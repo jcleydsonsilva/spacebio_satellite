@@ -132,5 +132,11 @@ class ApiClient:
         wait = max(0, min(int(wait), 30))
         return self._request("GET", f"batches/{batch_id}", params={"wait": wait} if wait else None, timeout=(10, wait + 20))
 
+    def chat_result(self, call_id, answer):
+        return self._request("POST", f"chat/{int(call_id)}/result", body=answer, idempotent=True)
+
+    def chat_release(self, call_id):
+        return self._request("POST", f"chat/{int(call_id)}/release", body={}, idempotent=True)
+
     def revoke(self):
         return self._request("POST", "device/revoke", body={}, idempotent=True)

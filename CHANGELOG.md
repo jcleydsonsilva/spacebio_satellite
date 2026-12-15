@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 (2026-12-15)
+
+Contract v1, additive kind `chat/1`.
+
+* **`run --chat` / `--chat-only`: write for SpaceBio with your local model.** On an administrator's computer, the program also takes language-model work: SpaceBio sends the exact Ollama request for a video or post script, the program runs it on the Ollama of this computer and sends the text back; SpaceBio checks it before anything is used. It only talks to Ollama on 127.0.0.1 / localhost (`--ollama`), only runs the models you allow (`--model`, default `gemma3:12b`), and refuses anything else. `--chat-only` does no paper searches and asks for work every few seconds, so keep it running while SpaceBio's jobs need scripts.
+
 ## 0.2.0 (2026-11-24)
 
 Still contract v1 (`harvest/1`, `paper/1`); works with servers that do not ask for approval, exactly as before.

@@ -13,7 +13,9 @@ import platformdirs
 from .errors import ConfigError
 
 APP = "spacebio-satellite"
-DEFAULT_SERVER = "https://spacebio.space"
+DEFAULT_SERVER = "https://www.spacebio.space"
+# The bare domain only redirects to www, and the program never follows a redirect (a token must not be sent somewhere else).
+CANONICAL_HOSTS = {"spacebio.space": "www.spacebio.space"}
 ENV_HOME = "SPACEBIO_SATELLITE_HOME"            # one folder for everything (handy for tests and for portable use)
 ENV_URL = "SPACEBIO_SATELLITE_URL"
 ENV_TOKEN = "SPACEBIO_SATELLITE_TOKEN"          # a token from the environment wins over the keyring (headless machines)
@@ -47,7 +49,7 @@ def get_paths() -> Paths:
 
 
 def normalise_server(url: str, *, allow_http: bool | None = None) -> str:
-    """'spacebio.space' -> 'https://spacebio.space'. Plain http is refused except for this computer (development)."""
+    """'spacebio.space' -> 'https://www.spacebio.space'. Plain http is refused except for this computer (development)."""
     text = (url or "").strip()
     if not text:
         raise ConfigError("No server address.")
@@ -57,7 +59,7 @@ def normalise_server(url: str, *, allow_http: bool | None = None) -> str:
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ConfigError(f"Not a valid server address: {url!r}")
     if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
-        raise ConfigError("Give only the site address (for example https://spacebio.space), without a path.")
+        raise ConfigError("Give only the site address (for example https://www.spacebio.space), without a path.")
     if parsed.scheme == "http":
         if allow_http is None:
             allow_http = os.environ.get(ENV_ALLOW_HTTP) == "1"
@@ -65,6 +67,7 @@ def normalise_server(url: str, *, allow_http: bool | None = None) -> str:
             raise ConfigError("Refusing a plain http:// server: the token would travel unencrypted. Use https://.",
                               hint="(for a local development server, localhost is allowed)")
     netloc = parsed.netloc.lower()
+    netloc = CANONICAL_HOSTS.get(netloc, netloc)
     return f"{parsed.scheme}://{netloc}"
 
 

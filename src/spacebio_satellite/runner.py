@@ -14,7 +14,8 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-from . import TASK_KINDS
+from . import CHAT_KIND, TASK_KINDS
+from . import chat as chat_work
 from .cleaning import clean_records
 from .errors import (ApiError, DuplicateBatch, HostNotAllowed, InvalidPayload, NetworkError, NotConsented, PendingApproval, RateLimited, SourceError, StopRequested, Suspended,
                      TaskExpired, TooLarge, Unavailable)
@@ -48,6 +49,10 @@ class RunOptions:
     skip_sources: list = field(default_factory=list)
     wait_verdict: bool = True
     max_batch_records: int | None = None
+    chat: bool = False                     # also run language-model work (chat/1) on the local Ollama
+    chat_only: bool = False                # only that: no paper searches
+    ollama: str = chat_work.DEFAULT_OLLAMA
+    models: tuple = chat_work.DEFAULT_MODELS
 
 
 @dataclass
@@ -63,6 +68,7 @@ class RunStats:
     released: int = 0
     expired: int = 0
     stopped_reason: str = ""
+    chats: int = 0
 
     def as_dict(self):
         return dict(vars(self))
@@ -130,7 +136,9 @@ class Runner:
                 tasks = claimed.get("tasks") or []
                 if not tasks:
                     reason = claimed.get("reason") or "no_tasks"
-                    self.out.stamp(self._why_no_task(reason))
+                    if reason != getattr(self, "_last_reason", None):      # said once, not every few seconds while a writer waits
+                        self.out.stamp(self._why_no_task(reason) + (" (waiting for SpaceBio to need a script)" if options.chat_only and reason == "no_tasks" else ""))
+                    self._last_reason = reason
                     if reason == "daily_limit":
                         stats.stopped_reason = "daily_limit"
                         break
@@ -143,6 +151,7 @@ class Runner:
                         break
                     self._nap(wait)
                     continue
+                self._last_reason = None
                 for task in tasks:
                     self._process(task, options)
                     done += 1
@@ -178,7 +187,8 @@ class Runner:
                 self._nap(wait)
         self.last_claim = self.clock()
         try:
-            answer = self.api.claim(capabilities=TASK_KINDS, focus=options.focus, focus_only=options.focus_only, skip_sources=self._active_skips(options),
+            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
+            answer = self.api.claim(capabilities=kinds, focus=options.focus, focus_only=options.focus_only, skip_sources=self._active_skips(options),
                                     max_tasks=1, dry_run=options.dry_run)
         except RateLimited as exc:
             return {"tasks": [], "reason": "slow_down", "retry_after": exc.retry_after or 30}
@@ -208,6 +218,9 @@ class Runner:
         tid, source_name, keyword = task.get("id"), str(task.get("source") or ""), str(task.get("keyword") or "")
         window = task.get("window") or {}
         label = f"task {tid} · {source_name} · {keyword} · {window.get('start', '?')[:4]}"
+        if task.get("kind") == CHAT_KIND and (options.chat or options.chat_only):
+            stats.tasks -= 1
+            return self._chat(task, options)
         if task.get("kind") not in TASK_KINDS:
             return self._release(task, "unsupported_kind", f"kind {task.get('kind')}", options)
         source = get_source(source_name)
@@ -276,6 +289,27 @@ class Runner:
         if options.show_payload and not self.out.json_mode:
             self.out.say(json.dumps(batch, indent=2, ensure_ascii=False))
         self.out.event("dry_run", task_id=task.get("id"), records=len(batch["records"]), stats=cstats, **({"batch": batch} if options.show_payload else {}))
+
+    def _chat(self, task, options):
+        """One language-model request: the local Ollama answers, the text goes back to the core (which checks it)."""
+        cid = task.get("id")
+        try:
+            answer = chat_work.run(task, ollama=options.ollama, models=options.models, clock=self.clock)
+        except chat_work.ChatRefused as exc:
+            self.out.warn(f"model call {cid} refused: {exc}")
+            answer = {"error": {"code": "refused", "message": str(exc)[:200]}}
+        except chat_work.ChatFailed as exc:
+            self.out.warn(f"model call {cid} failed: {exc}")
+            answer = {"error": {"code": "model_unavailable", "message": str(exc)[:200]}}
+        try:
+            self.api.chat_result(cid, answer)
+        except (ApiError, NetworkError) as exc:
+            self.out.warn(f"could not send the answer of model call {cid} ({exc}); the core will ask again")
+            return None
+        if "error" not in answer:
+            self.stats.chats += 1
+            self.out.stamp(f"wrote for SpaceBio: model call {cid} · {answer['model']} · {answer['seconds']:.0f} s")
+        return None
 
     def _release(self, task, reason, detail, options):
         if options.dry_run:
