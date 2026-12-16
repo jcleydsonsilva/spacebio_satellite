@@ -6,7 +6,7 @@ something else. The model (about 420 MB) is downloaded from Hugging Face the fir
 
 It needs PyTorch and sentence-transformers, which are big, so they are an optional extra:
 
-    pipx install "spacebio-satellite[vectors] @ git+https://github.com/jcleydsonsilva/spacebio_satellite"
+    pipx install "spacebio-satellite[vectors]"
     pip install "spacebio-satellite[vectors]"
 
 What leaves your computer: the vectors (768 numbers per paper), how long it took and the processor time used. The texts came from SpaceBio.

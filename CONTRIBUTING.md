@@ -25,3 +25,19 @@ Tests run with an in-memory keyring, a private `SPACEBIO_SATELLITE_HOME` and a f
 ## Style
 
 `ruff check src devtools tests` should be clean. Comments explain *why*. User-facing messages are plain English, short, and say what to do next.
+
+## Releasing
+
+The package is published on PyPI by GitHub Actions (`.github/workflows/publish.yml`) when a version tag is pushed. PyPI trusts that workflow directly, so no password or token is kept anywhere.
+
+One-time setup, by the owner of the PyPI account:
+
+1. Sign in at https://pypi.org and open *Your account → Publishing*.
+2. Under *Add a new pending publisher*, choose *GitHub* and fill in: PyPI project name `spacebio-satellite`, owner `jcleydsonsilva`, repository `spacebio_satellite`, workflow name `publish.yml`, environment name `pypi`.
+3. In the GitHub repository, *Settings → Environments → New environment*, name it `pypi` (optionally require your approval before each release).
+
+Each release:
+
+1. Set `__version__` in `src/spacebio_satellite/__init__.py` and add the version to `CHANGELOG.md`.
+2. Commit, then tag and push: `git tag v0.5.1 && git push origin main v0.5.1`.
+3. The workflow runs the tests on Python 3.10 and 3.13, checks that the tag matches `__version__`, builds, and publishes. A version cannot be uploaded twice: fix and release the next number instead.

@@ -104,7 +104,7 @@ class InvalidPayload(ApiError):
 
 class UpgradeRequired(ApiError):
     exit_code = 5
-    hint = "Update this program:  pipx upgrade spacebio-satellite   (or: pip install -U \"spacebio-satellite @ git+https://github.com/jcleydsonsilva/spacebio_satellite\")"
+    hint = "Update this program:  pipx upgrade spacebio-satellite   (or: pip install -U spacebio-satellite)"
 
 
 class RateLimited(ApiError):

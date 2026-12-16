@@ -1,8 +1,9 @@
 """de/1: gene expression comparisons on this computer (de.py, de_engine.py) and in the work loop."""
 import hashlib
 
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")                     # the `expression` extra (or anything that brings numpy) is installed
 
 from spacebio_satellite import de, de_engine
 from spacebio_satellite.runner import RunOptions

@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "spacebio-satellite"
 dynamic = ["version"]
-description = "Command-line satellite for SpaceBio: lend a little of your computer to collect public space-biology papers."
+description = "Lend a little of your computer to SpaceBio: collect space-biology papers, compute vectors, entities and gene expression, and fetch public research data."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "jcleydsonsilva" }]
-keywords = ["spacebio", "space biology", "citizen science", "literature", "cli"]
+keywords = ["spacebio", "space biology", "citizen science", "volunteer computing", "literature", "bioinformatics", "cli"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
@@ -39,6 +39,7 @@ expression = ["pydeseq2==0.4.12", "pandas>=2.2,<3", "anndata>=0.10.9,<0.12"]    
 
 [project.urls]
 Homepage = "https://www.spacebio.space"
+Documentation = "https://www.spacebio.space/satellite/"
 Repository = "https://github.com/jcleydsonsilva/spacebio_satellite"
 Issues = "https://github.com/jcleydsonsilva/spacebio_satellite/issues"
 Changelog = "https://github.com/jcleydsonsilva/spacebio_satellite/blob/main/CHANGELOG.md"

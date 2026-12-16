@@ -4,7 +4,7 @@ A small command-line program that lets you **lend a little of your computer to S
 
 It asks the SpaceBio core for a small task ("search *microgravity* in Europe PMC for 2023"), runs that search against the public scientific databases **from your computer**, cleans the papers it finds and sends them back. The core then checks a sample of every batch against the original source before it accepts anything. You earn points and a place in the (opt-in) community ranking.
 
-> **Status: alpha (0.2.0).** The program is complete and tested against a faithful stand-in of the SpaceBio core ([`devtools/mock_core.py`](devtools/mock_core.py)) and against the real Europe PMC, PubMed, Crossref and OpenAlex APIs. The server side of the contract ([`docs/CONTRACT.md`](docs/CONTRACT.md)) is being built in the SpaceBio core, so you cannot log in to the production site yet.
+> **Status: alpha.** The program works with the production site, https://www.spacebio.space. Besides papers it can lend your computer for meaning-search vectors, entities in papers, gene-expression comparisons and the requests of SpaceBio's weekly data collections (see *Install*). It is tested against a faithful stand-in of the SpaceBio core ([`devtools/mock_core.py`](https://github.com/jcleydsonsilva/spacebio_satellite/blob/main/devtools/mock_core.py)) and against recorded answers of the real databases. The API contract is in [`docs/CONTRACT.md`](https://github.com/jcleydsonsilva/spacebio_satellite/blob/main/docs/CONTRACT.md).
 
 ## What it does, and what it never does
 
@@ -23,12 +23,18 @@ Run `spacebio-satellite privacy` for the full statement.
 You need Python 3.10 or newer.
 
 ```bash
-pipx install git+https://github.com/jcleydsonsilva/spacebio_satellite          # recommended: its own isolated environment
+pipx install spacebio-satellite          # recommended: its own isolated environment
 # or
-pip install "spacebio-satellite @ git+https://github.com/jcleydsonsilva/spacebio_satellite"
+pip install spacebio-satellite
 ```
 
-The program is installed from its GitHub repository (it is not on PyPI). `pipx upgrade spacebio-satellite` updates it from there.
+`pipx upgrade spacebio-satellite` updates it. If you installed it from GitHub before it was on PyPI, switch once with `pipx install --force spacebio-satellite`.
+
+The development version, straight from GitHub:
+
+```bash
+pipx install git+https://github.com/jcleydsonsilva/spacebio_satellite
+```
 
 From a clone of this repository:
 
@@ -42,9 +48,9 @@ Two commands are installed and are identical: `spacebio-satellite` and the short
 **Optional: meaning-search vectors.** To lend the computer for the papers' vectors too (task `embed/1`), install the `vectors` extra. It adds PyTorch and sentence-transformers (about 2 GB) and needs 2 cores, 3 GB of memory and 3 GB of free disk:
 
 ```bash
-pipx install "spacebio-satellite[vectors] @ git+https://github.com/jcleydsonsilva/spacebio_satellite"
+pipx install "spacebio-satellite[vectors]"
 # or, in an environment that already has the program
-pip install "spacebio-satellite[vectors] @ git+https://github.com/jcleydsonsilva/spacebio_satellite"
+pip install "spacebio-satellite[vectors]"
 ```
 
 **Optional: entities in papers.** The `entities` extra (task `ner/1`) adds transformers and PyTorch. The program then reads papers with seven pinned biomedical models to find genes, species, drugs and diseases. It needs 2 cores, 4 GB of memory and 7 GB of free disk (the models are downloaded once).
@@ -52,7 +58,7 @@ pip install "spacebio-satellite[vectors] @ git+https://github.com/jcleydsonsilva
 **Optional: gene expression.** The `expression` extra (task `de/1`) adds pydeseq2 0.4.12. The program then computes DESeq2 comparisons for studies that published only a count table. It needs 2 cores, 4 GB of memory and 2 GB of free disk.
 
 ```bash
-pipx install "spacebio-satellite[vectors,entities,expression] @ git+https://github.com/jcleydsonsilva/spacebio_satellite"
+pipx install "spacebio-satellite[vectors,entities,expression]"
 ```
 
 Each extra is turned off for one run with `--no-vectors`, `--no-entities` or `--no-expression`.
@@ -197,7 +203,7 @@ Start with `spacebio-satellite doctor`.
 
 * **"No secure credential manager is available"**: see *Where things are stored* above.
 * **"clock … apart from the server"**: leases depend on time; fix your system clock.
-* **Exit 5 / "update"**: `pipx upgrade spacebio-satellite` (or `pip install -U "spacebio-satellite @ git+https://github.com/jcleydsonsilva/spacebio_satellite"`).
+* **Exit 5 / "update"**: `pipx upgrade spacebio-satellite` (or `pip install -U spacebio-satellite`).
 * **OpenAlex warnings about a key**: set `OPENALEX_API_KEY`, or ignore them (the first page is still contributed) or add `--skip-source openalex`.
 * **A batch stays in the outbox**: the network or server was unavailable. `spacebio-satellite outbox --flush` sends it; resending is always safe.
 * **"rejected … verification_failed"**: a record did not match its source. This counts as a strike (three suspend the account). Please open an issue if you did not modify the program.
@@ -220,20 +226,20 @@ spacebio-satellite history
 
 ```bash
 pip install -e ".[dev]"
-pytest                       # ~230 tests, no network, never touches your real keyring
+pytest                       # no network, never touches your real keyring
 ```
 
 * `src/spacebio_satellite/`: `cli` (commands), `api` (the contract's endpoints), `auth` (device flow), `runner` (the work loop), `sources/` (one reader per database), `fetcher` (the only code that talks to the databases), `cleaning` (`paper/1` rules), `outbox` (SQLite), `credentials`, `config`, `output`, `privacy`, `errors`.
-* [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): how the pieces fit, and how to add a database or a task kind.
-* [`docs/CONTRACT.md`](docs/CONTRACT.md): the API contract with the SpaceBio core (a mirror; the core owns it).
+* [`docs/ARCHITECTURE.md`](https://github.com/jcleydsonsilva/spacebio_satellite/blob/main/docs/ARCHITECTURE.md): how the pieces fit, and how to add a database or a task kind.
+* [`docs/CONTRACT.md`](https://github.com/jcleydsonsilva/spacebio_satellite/blob/main/docs/CONTRACT.md): the API contract with the SpaceBio core (a mirror; the core owns it).
 * `tests/fixtures/`: real answers recorded from the four databases. The readers are tested against them, not against invented data.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](https://github.com/jcleydsonsilva/spacebio_satellite/blob/main/CONTRIBUTING.md) and [SECURITY.md](https://github.com/jcleydsonsilva/spacebio_satellite/blob/main/SECURITY.md).
 
 ## Roadmap (not implemented)
 
-The contract reserves `complete/1` (fill in missing abstracts or identifiers) and `mirror/1` (shards of the research-data mirrors). This version runs `harvest/1`, `embed/1` (with the `vectors` extra) and, on administrators' computers, `chat/1`, and gives back any other kind it is handed.
+The contract reserves `complete/1` (fill in missing abstracts or identifiers) and `mirror/1` (shards of the research-data mirrors). This version runs `harvest/1`, `fetch/1`, `fetch/2`, `embed/1` (with the `vectors` extra), `ner/1` (`entities`), `de/1` (`expression`) and, on administrators' computers, `chat/1`, and gives back any other kind it is handed.
 
 ## License
 
-MIT (see [LICENSE](LICENSE)).
+MIT (see [LICENSE](https://github.com/jcleydsonsilva/spacebio_satellite/blob/main/LICENSE)).
