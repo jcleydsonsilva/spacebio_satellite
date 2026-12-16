@@ -57,7 +57,7 @@ def test_login_describes_the_computer_so_the_device_is_stored_with_it(served, fa
     monkeypatch.setattr(de, "installed", lambda: True)
     main(["login", "--no-browser", "--label", "Home laptop"])
     sent = next(iter(served.device_codes.values()))
-    assert sent["label"] == "Home laptop" and sent["capabilities"] == ["embed/1", "ner/1", "de/1", "fetch/1", "harvest/1"]
+    assert sent["label"] == "Home laptop" and sent["capabilities"] == ["embed/1", "ner/1", "de/1", "fetch/1", "fetch/2", "harvest/1"]
     assert {"cpus", "cpus_total", "gpu"} <= set(sent["machine"]) and sent["machine"]["cpus"] <= sent["machine"]["cpus_total"]
     assert not {"hostname", "serial", "model", "on_battery"} & set(sent["machine"])       # nothing that identifies the computer
 

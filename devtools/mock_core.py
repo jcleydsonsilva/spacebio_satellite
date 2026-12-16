@@ -148,6 +148,14 @@ class MockCore:
         self.tasks.append(task)
         return task
 
+    def add_collect(self, items, lease_id=980, hosts=None):
+        """A collection lease (fetch/2) of ``items`` ([{id, method, url, params?, data?, json?}])."""
+        hosts = hosts or sorted({__import__("urllib.parse").parse.urlsplit(i["url"]).hostname for i in items})
+        task = {"id": lease_id, "kind": "fetch/2", "pipeline": "NASA OSDR datasets", "allowed_hosts": hosts, "min_interval_s": {h: 1 for h in hosts},
+                "max_bytes": 8_000_000, "items": items, "result_path": f"fetch/{lease_id}/result", "release_path": f"fetch/{lease_id}/release"}
+        self.tasks.append(task)
+        return task
+
     def add_ner(self, items, lease_id=960, models=None):
         """An entities lease (ner/1) of ``items`` ([{"id", "title", "abstract"}])."""
         from spacebio_satellite.ner import MODELS

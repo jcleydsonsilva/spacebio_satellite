@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import time
+from urllib.parse import urlparse
 
 import requests
 
@@ -93,4 +94,97 @@ def run(task, *, nap, stop=lambda: False, clock=time.monotonic, cpu_clock=time.p
         results.append({"id": str(item["id"]), "status": status, **({"data": data} if status == 200 else {})})
     if not any(r["status"] == 200 for r in results):
         raise FetchBusy("no address could be fetched (the source is busy or refused)")
+    return {"results": results, "seconds": round(clock() - started, 2), "cpu_seconds": round(max(0.0, cpu_clock() - cpu_before), 2)}
+
+
+# ------------------------------------------------------------------------------------------------------------ fetch/2: the weekly collections
+# SpaceBio's weekly job reads public research databases (NASA OSDR, NCBI GEO, Grants.gov, USAspending, Crossref, DataCite, Wikidata). With
+# ``fetch/2`` the core lends up to 30 of those requests, written in full (method, address, parameters, body); this program makes them from
+# your address and sends the answers back as text, as they came. It only asks the hosts below, whatever the task says, at most once a
+# second per host (once a minute for Launch Library), follows redirects only inside those hosts, and never sends anything of yours.
+COLLECT_KIND = "fetch/2"
+COLLECT_HOSTS = {"visualization.osdr.nasa.gov", "eutils.ncbi.nlm.nih.gov", "www.ncbi.nlm.nih.gov", "api.grants.gov", "api.usaspending.gov",
+                 "api.crossref.org", "api.datacite.org", "query.wikidata.org", "www.wikidata.org", "en.wikipedia.org", "ll.thespacedevs.com"}
+HOST_FLOOR = {"ll.thespacedevs.com": 60}                       # seconds; any other host: COLLECT_FLOOR
+COLLECT_FLOOR = 1.0
+COLLECT_MAX_ITEMS = 40
+COLLECT_MAX_BYTES = 8_000_000
+
+
+def check_collect(task, allowed=None):
+    """``(items, {host: interval}, max bytes)`` of a fetch/2 task, or ``FetchRefused``."""
+    pinned = COLLECT_HOSTS if allowed is None else set(allowed)
+    hosts = {str(h).lower() for h in task.get("allowed_hosts") or []}
+    if not hosts or not hosts <= pinned:
+        raise FetchRefused("this program only asks the public research databases written into it for this kind of work")
+    guard = HostGuard(hosts)
+    items = task.get("items")
+    if not isinstance(items, list) or not items or len(items) > COLLECT_MAX_ITEMS:
+        raise FetchRefused(f"a collection task must hold 1 to {COLLECT_MAX_ITEMS} requests")
+    for item in items:
+        if not isinstance(item, dict) or item.get("id") in (None, "") or item.get("method") not in ("GET", "POST") or not isinstance(item.get("url"), str):
+            raise FetchRefused("every request needs an id, a method (GET or POST) and an address")
+        guard.check(item["url"])
+        if not isinstance(item.get("params", []), list) or not all(isinstance(p, list) and len(p) == 2 for p in item.get("params", [])):
+            raise FetchRefused("parameters must be [name, value] pairs")
+    asked = task.get("min_interval_s") if isinstance(task.get("min_interval_s"), dict) else {}
+    intervals = {h: max(HOST_FLOOR.get(h, COLLECT_FLOOR), float(asked.get(h, 0) or 0)) for h in hosts}
+    return items, intervals, min(int(task.get("max_bytes") or COLLECT_MAX_BYTES), COLLECT_MAX_BYTES)
+
+
+def ask(item, hosts, max_bytes, session=None):
+    """``(status, text, retry-after or None)`` of one request. Redirects are followed only inside ``hosts``; status 0 when the network failed."""
+    session = session or requests.Session()
+    kwargs = {"params": [tuple(p) for p in item.get("params") or []] or None, "timeout": (15, 90), "stream": True,
+              "headers": {"User-Agent": f"spacebio-satellite/{__version__}", "Accept": "application/json, text/plain, */*"}}
+    if isinstance(item.get("data"), list):
+        kwargs["data"] = [tuple(p) for p in item["data"]]
+    elif isinstance(item.get("data"), str):
+        kwargs["data"] = item["data"].encode("utf-8")
+    if "json" in item:
+        kwargs["json"] = item["json"]
+    try:
+        response = session.request(item["method"], item["url"], allow_redirects=True, **kwargs)
+    except requests.RequestException:
+        return 0, "", None
+    guard = HostGuard(hosts)
+    try:
+        for hop in [*response.history, response]:
+            guard.check(hop.url)
+    except Exception:
+        return 0, "", None
+    if response.status_code == 429:
+        retry = response.headers.get("Retry-After", "")
+        return 429, "", int(retry) if retry.isdigit() else 300
+    raw = response.raw.read(max_bytes + 1, decode_content=True)
+    if len(raw) > max_bytes:
+        return 413, "", None
+    return response.status_code, raw.decode(response.encoding or "utf-8", "replace"), None
+
+
+def run_collect(task, *, nap, stop=lambda: False, clock=time.monotonic, cpu_clock=time.process_time, asker=None, max_wait=None, allowed=None):
+    """The body to send back: ``{"results": [{"id", "status", "text"}], "seconds", "cpu_seconds"}``."""
+    items, intervals, max_bytes = check_collect(task, allowed)
+    asker = asker or ask
+    hosts = set(intervals)
+    started, cpu_before, last, results = clock(), cpu_clock(), {}, []
+    for item in items:
+        if stop():
+            break
+        host = (urlparse(item["url"]).hostname or "").lower()
+        if host in last:
+            nap(max(0.0, intervals[host] - (clock() - last[host])))
+            if stop():
+                break
+        last[host] = clock()
+        status, text, retry = asker(item, hosts, max_bytes)
+        if status == 429:
+            if max_wait is not None and retry > max_wait:
+                break
+            nap(retry)
+            last[host] = clock()
+            status, text, retry = asker(item, hosts, max_bytes)
+        results.append({"id": str(item["id"]), "status": status, "text": text if status != 429 else ""})
+    if not results:
+        raise FetchBusy("no request could be made")
     return {"results": results, "seconds": round(clock() - started, 2), "cpu_seconds": round(max(0.0, cpu_clock() - cpu_before), 2)}

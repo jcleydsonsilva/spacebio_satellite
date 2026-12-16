@@ -23,10 +23,12 @@ Run `spacebio-satellite privacy` for the full statement.
 You need Python 3.10 or newer.
 
 ```bash
-pipx install spacebio-satellite          # recommended: its own isolated environment
+pipx install git+https://github.com/jcleydsonsilva/spacebio_satellite          # recommended: its own isolated environment
 # or
-pip install spacebio-satellite
+pip install "spacebio-satellite @ git+https://github.com/jcleydsonsilva/spacebio_satellite"
 ```
+
+The program is installed from its GitHub repository (it is not on PyPI). `pipx upgrade spacebio-satellite` updates it from there.
 
 From a clone of this repository:
 
@@ -44,6 +46,18 @@ pipx install "spacebio-satellite[vectors] @ git+https://github.com/jcleydsonsilv
 # or, in an environment that already has the program
 pip install "spacebio-satellite[vectors] @ git+https://github.com/jcleydsonsilva/spacebio_satellite"
 ```
+
+**Optional: entities in papers.** The `entities` extra (task `ner/1`) adds transformers and PyTorch. The program then reads papers with seven pinned biomedical models to find genes, species, drugs and diseases. It needs 2 cores, 4 GB of memory and 7 GB of free disk (the models are downloaded once).
+
+**Optional: gene expression.** The `expression` extra (task `de/1`) adds pydeseq2 0.4.12. The program then computes DESeq2 comparisons for studies that published only a count table. It needs 2 cores, 4 GB of memory and 2 GB of free disk.
+
+```bash
+pipx install "spacebio-satellite[vectors,entities,expression] @ git+https://github.com/jcleydsonsilva/spacebio_satellite"
+```
+
+Each extra is turned off for one run with `--no-vectors`, `--no-entities` or `--no-expression`.
+
+**Slow requests (no extra needed).** By default the program also accepts `fetch/1`: a few addresses of Launch Library 2, which allows 15 requests an hour for each internet address. It fetches them one every four minutes and uses almost no processor time. It also accepts `fetch/2`: the requests of SpaceBio's weekly collections (NASA OSDR, NCBI GEO, Grants.gov, USAspending, Crossref, DataCite, Wikidata), at most one a second per database. `--no-fetch` turns both off.
 
 ## First steps
 
@@ -183,7 +197,7 @@ Start with `spacebio-satellite doctor`.
 
 * **"No secure credential manager is available"**: see *Where things are stored* above.
 * **"clock … apart from the server"**: leases depend on time; fix your system clock.
-* **Exit 5 / "update"**: `pipx upgrade spacebio-satellite`.
+* **Exit 5 / "update"**: `pipx upgrade spacebio-satellite` (or `pip install -U "spacebio-satellite @ git+https://github.com/jcleydsonsilva/spacebio_satellite"`).
 * **OpenAlex warnings about a key**: set `OPENALEX_API_KEY`, or ignore them (the first page is still contributed) or add `--skip-source openalex`.
 * **A batch stays in the outbox**: the network or server was unavailable. `spacebio-satellite outbox --flush` sends it; resending is always safe.
 * **"rejected … verification_failed"**: a record did not match its source. This counts as a strike (three suspend the account). Please open an issue if you did not modify the program.

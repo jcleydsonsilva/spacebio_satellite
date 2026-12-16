@@ -5,11 +5,12 @@ databases from YOUR computer, and sends the paper records back. The core never t
 The contract between the two is ``docs/CONTRACT.md``.
 """
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 API_MAJOR = "1"                    # the contract's major version this client speaks (``/api/satellite/v1/``)
 TASK_KINDS = ("harvest/1",)        # what this client can run; sent to the core as ``capabilities``
 RECORD_SCHEMAS = ("paper/1",)
 CHAT_KIND = "chat/1"               # language-model work on your local Ollama (``run --chat``; administrators' computers only)
+COLLECT_KIND = "fetch/2"           # requests of SpaceBio's weekly collections (OSDR, GEO, grants...); on with fetch, ``run --no-fetch`` turns both off
 FETCH_KIND = "fetch/1"             # slow requests to a rate-limited public API (astronauts' flights); on by default, ``run --no-fetch`` turns it off
 NER_KIND = "ner/1"                 # genes, species, drugs and diseases in papers (needs the [entities] extra; ``run --no-entities`` turns it off)
 DE_KIND = "de/1"                   # gene expression comparisons of a study (needs the [expression] extra; ``run --no-expression`` turns it off)

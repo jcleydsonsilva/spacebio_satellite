@@ -11,7 +11,7 @@ import time
 import webbrowser
 from dataclasses import dataclass
 
-from . import DE_KIND, FETCH_KIND, NER_KIND, RECORD_SCHEMAS, TASK_KINDS, VECTOR_KIND, __version__, auth
+from . import COLLECT_KIND, DE_KIND, FETCH_KIND, NER_KIND, RECORD_SCHEMAS, TASK_KINDS, VECTOR_KIND, __version__, auth
 from . import de as de_work
 from . import ner as ner_work
 from . import chat as chat_work
@@ -98,7 +98,7 @@ def cmd_login(args, out):
         plan = machine_info.budget(computer)
     except ValueError:                                          # a bad SPACEBIO_SATELLITE_MAX_* value: describe the default budget; `run` explains the error
         plan = machine_info.budget(computer, str(max(1, computer.cpus // 2)), "50%" if computer.ram_gb else None)
-    kinds = ((VECTOR_KIND,) if vector_work.installed() else ()) + ((NER_KIND,) if ner_work.installed() else ()) + ((DE_KIND,) if de_work.installed() else ()) + (FETCH_KIND,) + TASK_KINDS
+    kinds = ((VECTOR_KIND,) if vector_work.installed() else ()) + ((NER_KIND,) if ner_work.installed() else ()) + ((DE_KIND,) if de_work.installed() else ()) + (FETCH_KIND, COLLECT_KIND) + TASK_KINDS
     result = auth.login(api, out, label=label, machine=machine_info.profile(computer, plan), capabilities=kinds, open_browser=not args.no_browser, sleep=DEPS.sleep, clock=DEPS.clock, opener=DEPS.opener)
     where = ctx.store.set(ctx.server, result["access_token"], allow_plaintext=args.allow_plaintext_token)
     ctx.settings.default_server = ctx.server
@@ -510,7 +510,7 @@ def build_parser():
     p.add_argument("--max-cpu", metavar="N|P%", help="cores the work may use: a number (4) or a share (50%%); default half (or SPACEBIO_SATELLITE_MAX_CPU)")
     p.add_argument("--max-ram", metavar="GB|P%", help="memory the work may use: gigabytes (8, 8G) or a share (50%%); default half (or SPACEBIO_SATELLITE_MAX_RAM)")
     p.add_argument("--allow-battery", action="store_true", help="keep working on battery (by default a laptop waits until it is plugged in; or SPACEBIO_SATELLITE_ALLOW_BATTERY=1)")
-    p.add_argument("--no-fetch", action="store_true", help="do not fetch rate-limited public APIs slowly for SpaceBio (astronauts' flights)")
+    p.add_argument("--no-fetch", action="store_true", help="do not make requests to public research databases for SpaceBio (astronauts' flights, the weekly collections)")
     p.add_argument("--no-entities", action="store_true", help="do not read the entities of papers even when the [entities] extra is installed")
     p.add_argument("--no-expression", action="store_true", help="do not compute gene expression comparisons even when the [expression] extra is installed")
     p.add_argument("--no-vectors", action="store_true", help="do not compute meaning-search vectors of papers even when the [vectors] extra is installed")

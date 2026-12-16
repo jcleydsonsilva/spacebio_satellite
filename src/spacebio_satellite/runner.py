@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 import requests
 
-from . import CHAT_KIND, DE_KIND, FETCH_KIND, NER_KIND, TASK_KINDS, VECTOR_KIND
+from . import CHAT_KIND, COLLECT_KIND, DE_KIND, FETCH_KIND, NER_KIND, TASK_KINDS, VECTOR_KIND
 from . import fetch as fetch_work
 from . import de as de_work
 from . import ner as ner_work
@@ -120,6 +120,7 @@ class Runner:
         self.stop = stop or (lambda: False)
         self.http_factory = http_factory or (lambda task: SourceHttp(task.get("allowed_hosts") or [], min_interval_ms=task.get("min_interval_ms", 1200)))
         self.skip_until: dict[str, float] = {}
+        self.collect_hosts = None                                      # fetch/2: None = the hosts written into fetch.py (tests point it at a local server)
         self.limits: dict = {}
         self.last_claim: float | None = None
         self.stats = RunStats()
@@ -218,7 +219,7 @@ class Runner:
                 self._nap(wait)
         self.last_claim = self.clock()
         try:
-            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + ((VECTOR_KIND,) if options.vectors and not options.chat_only else ()) + ((NER_KIND,) if options.entities and not options.chat_only else ()) + ((DE_KIND,) if options.expression and not options.chat_only else ()) + ((FETCH_KIND,) if options.fetch and not options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
+            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + ((VECTOR_KIND,) if options.vectors and not options.chat_only else ()) + ((NER_KIND,) if options.entities and not options.chat_only else ()) + ((DE_KIND,) if options.expression and not options.chat_only else ()) + ((FETCH_KIND, COLLECT_KIND) if options.fetch and not options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
             answer = self.api.claim(capabilities=kinds, focus=options.focus, focus_only=options.focus_only, skip_sources=self._active_skips(options),
                                     max_tasks=1, dry_run=options.dry_run, machine=options.machine)
         except RateLimited as exc:
@@ -256,7 +257,7 @@ class Runner:
         if task.get("kind") == VECTOR_KIND and options.vectors:
             stats.tasks -= 1
             return self._vectors(task, options)
-        if task.get("kind") == FETCH_KIND and options.fetch:
+        if task.get("kind") in (FETCH_KIND, COLLECT_KIND) and options.fetch:
             stats.tasks -= 1
             return self._fetch(task, options)
         if task.get("kind") == NER_KIND and options.entities:
@@ -387,9 +388,14 @@ class Runner:
     def _fetch(self, task, options):
         """A few addresses of a rate-limited public API, fetched slowly from this computer; the core fetches one again before using them."""
         lid, count = task.get("id"), len(task.get("items") or [])
-        self.out.stamp(f"fetching {count} address(es) for {task.get('pipeline', 'SpaceBio')} · one every {task.get('min_interval_s', fetch_work.MIN_INTERVAL)} s")
+        collect = task.get("kind") == COLLECT_KIND
+        pace = "" if collect else f" · one every {task.get('min_interval_s', fetch_work.MIN_INTERVAL)} s"
+        self.out.stamp(f"fetching {count} {'request(s)' if collect else 'address(es)'} for {task.get('pipeline', 'SpaceBio')}{pace}")
         try:
-            body = fetch_work.run(task, nap=self._nap, stop=self.stop, clock=self.clock, cpu_clock=self.cpu_clock, max_wait=1800)
+            if collect:
+                body = fetch_work.run_collect(task, nap=self._nap, stop=self.stop, clock=self.clock, cpu_clock=self.cpu_clock, max_wait=1800, allowed=self.collect_hosts)
+            else:
+                body = fetch_work.run(task, nap=self._nap, stop=self.stop, clock=self.clock, cpu_clock=self.cpu_clock, max_wait=1800)
         except (fetch_work.FetchRefused, fetch_work.FetchBusy, requests.RequestException) as exc:
             self.out.warn(f"fetch {lid}: {exc}")
             try:
@@ -402,9 +408,9 @@ class Runner:
         except (ApiError, NetworkError) as exc:
             self.out.warn(f"could not send the answers of lease {lid} ({exc}); the addresses go back to the queue")
             return None
-        got = sum(1 for r in body["results"] if r["status"] == 200)
+        got = sum(1 for r in body["results"] if r["status"] == 200)            # same field name in both kinds
         self.stats.fetched += got
-        self.out.stamp(f"fetched {got} of {count} address(es) · {body['seconds']:.0f} s · sent for checking")
+        self.out.stamp(f"fetched {got} of {count} {'request(s)' if collect else 'address(es)'} · {body['seconds']:.0f} s · sent for checking")
         return None
 
     def _ner(self, task, options):

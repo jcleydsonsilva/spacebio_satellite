@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 (2026-12-16)
+
+Contract v1, additive kind `fetch/2`.
+
+* **SpaceBio's weekly collections.** Once a week SpaceBio reads public research databases: NASA OSDR, NCBI GEO, Grants.gov, USAspending, Crossref and DataCite, Wikidata. The program now offers `fetch/2` with `fetch/1`: SpaceBio lends up to 30 of those requests, written in full, and the program makes them from your address and sends the answers back as they came. It only asks the databases written into it, at most once a second per database, follows redirects only inside them, and never sends anything of yours (SpaceBio leaves its own keys and e-mail out of the requests it lends). SpaceBio asks a sample again before using them. `--no-fetch` turns both off.
+* The vectors of datasets, GEO series, companies and funding calls now come to the `embed/1` part too, after the papers. Nothing to change: they arrive as pieces of text, like papers.
+
 ## 0.5.0 (2026-12-15)
 
 Contract v1, additive kinds `embed/1`, `ner/1`, `de/1` and `fetch/1`.
