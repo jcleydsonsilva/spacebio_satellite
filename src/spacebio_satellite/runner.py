@@ -14,7 +14,12 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-from . import CHAT_KIND, TASK_KINDS, VECTOR_KIND
+import requests
+
+from . import CHAT_KIND, DE_KIND, FETCH_KIND, NER_KIND, TASK_KINDS, VECTOR_KIND
+from . import fetch as fetch_work
+from . import de as de_work
+from . import ner as ner_work
 from . import vectors as vector_work
 from . import chat as chat_work
 from . import machine as machine_info
@@ -59,6 +64,9 @@ class RunOptions:
     machine: dict | None = None            # the budget its owner allows (machine.profile), sent with each claim
     pause_on_battery: bool = True          # wait while the computer runs on battery
     vectors: bool = False                  # also compute meaning-search vectors (embed/1); cli turns it on when the [vectors] extra is installed
+    expression: bool = False               # also compute gene expression comparisons (de/1); cli turns it on when the [expression] extra is installed
+    entities: bool = False                 # also read the entities of papers (ner/1); cli turns it on when the [entities] extra is installed
+    fetch: bool = False                    # also fetch a rate-limited public API slowly (fetch/1); cli turns it on unless --no-fetch
 
 
 @dataclass
@@ -76,6 +84,9 @@ class RunStats:
     stopped_reason: str = ""
     chats: int = 0
     vectors: int = 0
+    comparisons: int = 0
+    entity_papers: int = 0
+    fetched: int = 0
 
     def as_dict(self):
         return dict(vars(self))
@@ -207,7 +218,7 @@ class Runner:
                 self._nap(wait)
         self.last_claim = self.clock()
         try:
-            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + ((VECTOR_KIND,) if options.vectors and not options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
+            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + ((VECTOR_KIND,) if options.vectors and not options.chat_only else ()) + ((NER_KIND,) if options.entities and not options.chat_only else ()) + ((DE_KIND,) if options.expression and not options.chat_only else ()) + ((FETCH_KIND,) if options.fetch and not options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
             answer = self.api.claim(capabilities=kinds, focus=options.focus, focus_only=options.focus_only, skip_sources=self._active_skips(options),
                                     max_tasks=1, dry_run=options.dry_run, machine=options.machine)
         except RateLimited as exc:
@@ -245,6 +256,15 @@ class Runner:
         if task.get("kind") == VECTOR_KIND and options.vectors:
             stats.tasks -= 1
             return self._vectors(task, options)
+        if task.get("kind") == FETCH_KIND and options.fetch:
+            stats.tasks -= 1
+            return self._fetch(task, options)
+        if task.get("kind") == NER_KIND and options.entities:
+            stats.tasks -= 1
+            return self._ner(task, options)
+        if task.get("kind") == DE_KIND and options.expression:
+            stats.tasks -= 1
+            return self._de(task, options)
         if task.get("kind") not in TASK_KINDS:
             return self._release(task, "unsupported_kind", f"kind {task.get('kind')}", options)
         source = get_source(source_name)
@@ -362,6 +382,82 @@ class Runner:
             return None
         self.stats.vectors += count
         self.out.stamp(f"vectors for {count} paper(s) · {body['seconds']:.0f} s · sent for checking")
+        return None
+
+    def _fetch(self, task, options):
+        """A few addresses of a rate-limited public API, fetched slowly from this computer; the core fetches one again before using them."""
+        lid, count = task.get("id"), len(task.get("items") or [])
+        self.out.stamp(f"fetching {count} address(es) for {task.get('pipeline', 'SpaceBio')} · one every {task.get('min_interval_s', fetch_work.MIN_INTERVAL)} s")
+        try:
+            body = fetch_work.run(task, nap=self._nap, stop=self.stop, clock=self.clock, cpu_clock=self.cpu_clock, max_wait=1800)
+        except (fetch_work.FetchRefused, fetch_work.FetchBusy, requests.RequestException) as exc:
+            self.out.warn(f"fetch {lid}: {exc}")
+            try:
+                self.api.fetch_release(lid)
+            except (ApiError, NetworkError):
+                pass
+            return None
+        try:
+            self.api.fetch_result(lid, body)
+        except (ApiError, NetworkError) as exc:
+            self.out.warn(f"could not send the answers of lease {lid} ({exc}); the addresses go back to the queue")
+            return None
+        got = sum(1 for r in body["results"] if r["status"] == 200)
+        self.stats.fetched += got
+        self.out.stamp(f"fetched {got} of {count} address(es) · {body['seconds']:.0f} s · sent for checking")
+        return None
+
+    def _ner(self, task, options):
+        """Entities of a handful of papers: the biomedical models run here, the core reads a sample again before saving them."""
+        lid, count = task.get("id"), len(task.get("items") or [])
+        if not getattr(self, "_ner_said", False):
+            self.out.stamp("loading the entity models (the first time they are downloaded, about 3 to 6 GB)")
+            self._ner_said = True
+        machine = options.machine or {}
+        try:
+            body = ner_work.run(task, gpu=machine.get("gpu"), threads=machine.get("cpus"), clock=self.clock, cpu_clock=self.cpu_clock)
+        except (ner_work.NerRefused, ner_work.NerFailed) as exc:
+            self.out.warn(f"entities {lid}: {exc}")
+            if isinstance(exc, ner_work.NerFailed) and not ner_work.installed():
+                options.entities = False                           # do not ask for this work again in this run
+            try:
+                self.api.ner_release(lid)
+            except (ApiError, NetworkError):
+                pass
+            return None
+        try:
+            self.api.ner_result(lid, body)
+        except (ApiError, NetworkError) as exc:
+            self.out.warn(f"could not send the entities of lease {lid} ({exc}); the papers go back to the queue")
+            return None
+        self.stats.entity_papers += count
+        found = sum(len(r["entities"]) for r in body["results"])
+        self.out.stamp(f"entities of {count} paper(s) · {found} mention(s) · {body['seconds']:.0f} s · sent for checking")
+        return None
+
+    def _de(self, task, options):
+        """Gene expression comparisons of one study: the table is downloaded and DESeq2 runs here; the core re-computes a sample."""
+        jid, count = task.get("id"), len((task.get("design") or {}).get("contrasts") or [])
+        self.out.stamp(f"gene expression {jid} · {task.get('study', '?')} · {count} comparison(s) · downloading the counts table")
+        machine = options.machine or {}
+        try:
+            body = de_work.run(task, threads=machine.get("cpus"), clock=self.clock, cpu_clock=self.cpu_clock)
+        except (de_work.DeRefused, de_work.DeFailed) as exc:
+            self.out.warn(f"gene expression {jid}: {exc}")
+            if isinstance(exc, de_work.DeFailed) and not de_work.installed():
+                options.expression = False                         # do not ask for this work again in this run
+            try:
+                self.api.de_release(jid)
+            except (ApiError, NetworkError):
+                pass
+            return None
+        try:
+            self.api.de_result(jid, body)
+        except (ApiError, NetworkError) as exc:
+            self.out.warn(f"could not send the gene expression of {jid} ({exc}); the study goes back to the queue")
+            return None
+        self.stats.comparisons += count
+        self.out.stamp(f"gene expression {jid}: {count} comparison(s) · {body['seconds']:.0f} s · sent for checking")
         return None
 
     def _release(self, task, reason, detail, options):

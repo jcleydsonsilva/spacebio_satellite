@@ -85,6 +85,13 @@ class MockCore:
         self.claim_reason = "no_tasks"
         self.vector_results = {}                           # lease id: the body the program sent
         self.vector_released = []
+        self.fetch_results = {}                            # lease id: the body the program sent
+        self.fetch_released = []
+        self.ner_results = {}                              # lease id: the body the program sent
+        self.ner_released = []
+        self.de_results = {}                               # study id: the body the program sent
+        self.de_released = []
+        self.files = {}                                    # name: bytes served at /files/<name> (a stand-in for OSDR or GEO)
         self.claim_refused = {}
         self.processing = {"tasks": 0, "wall_hours": 0, "cpu_hours": 0, "records": 0, "tokens": 0, "by_kind": {}}   # what GET /me says was lent                        # {kind: what the machine lacks}, sent with an empty claim (as the core does for "machine_too_small")
         self.task_requirements = {"harvest/1": {"cpus": 1, "ram_gb": 0.5, "disk_free_gb": 0.5}, "chat/1": {"cpus": 4, "ram_gb": 12, "disk_free_gb": 1},
@@ -130,6 +137,37 @@ class MockCore:
         task = {"id": lease_id, "kind": "embed/1", "pipeline": "Vectors", "items": list(items),
                 "model": model or {"name": "pritamdeka/S-BioBert-snli-multinli-stsb", "revision": "21e0a553d5ef08802bacbd8331dfb93b5299c151", "dim": 768, "normalize": True},
                 "result_path": f"vectors/{lease_id}/result", "release_path": f"vectors/{lease_id}/release"}
+        self.tasks.append(task)
+        return task
+
+    def add_fetch(self, urls, lease_id=970, hosts=None, interval=60):
+        """A fetch lease (fetch/1) of ``urls`` ({id: url})."""
+        task = {"id": lease_id, "kind": "fetch/1", "pipeline": "Astronauts", "purpose": "astronaut-flights", "allowed_hosts": hosts or ["ll.thespacedevs.com"],
+                "min_interval_s": interval, "max_bytes": 2_000_000, "items": [{"id": k, "url": u} for k, u in urls.items()],
+                "result_path": f"fetch/{lease_id}/result", "release_path": f"fetch/{lease_id}/release"}
+        self.tasks.append(task)
+        return task
+
+    def add_ner(self, items, lease_id=960, models=None):
+        """An entities lease (ner/1) of ``items`` ([{"id", "title", "abstract"}])."""
+        from spacebio_satellite.ner import MODELS
+
+        pinned = models or {"GENE_PROTEIN": [{"name": "pruas/BENT-PubMedBERT-NER-Gene", "revision": MODELS["pruas/BENT-PubMedBERT-NER-Gene"]}],
+                            "SPECIES": [{"name": "pruas/BENT-PubMedBERT-NER-Organism", "revision": MODELS["pruas/BENT-PubMedBERT-NER-Organism"]}]}
+        task = {"id": lease_id, "kind": "ner/1", "pipeline": "Entities", "engine": {"min_score": 0.5, "chunk_chars": 1200}, "models": pinned, "items": list(items),
+                "result_path": f"ner/{lease_id}/result", "release_path": f"ner/{lease_id}/release"}
+        self.tasks.append(task)
+        return task
+
+    def add_de(self, table: bytes, contrasts, job_id=950, name="counts.csv", engine=None, sha256=None):
+        """A gene expression study (de/1): ``table`` is served by this mock at /files/<name>."""
+        import hashlib
+
+        self.files[name] = table
+        task = {"id": job_id, "kind": "de/1", "pipeline": "Gene expression", "study": "OSDR OSD-0", "engine": engine or {"name": "pydeseq2", "version": "0.4.12"},
+                "file": {"url": f"{self.url}/files/{name}", "name": name, "size_bytes": len(table), "sha256": sha256 or hashlib.sha256(table).hexdigest()},
+                "allowed_hosts": ["127.0.0.1"], "max_file_bytes": 10_000_000, "design": {"gene_column": "gene", "contrasts": list(contrasts)},
+                "result_path": f"de/{job_id}/result", "release_path": f"de/{job_id}/release"}
         self.tasks.append(task)
         return task
 
@@ -198,6 +236,11 @@ class MockCore:
         self.log.append(entry)
         if parsed.path.startswith(API):
             return self.api(h, method, parsed.path[len(API):].strip("/"), query, body, entry)
+        if parsed.path.startswith("/files/") and method == "GET":
+            data = self.files.get(parsed.path[len("/files/"):])
+            if data is None:
+                return self.send(h, 404, {"error": "no such file"})
+            return self.send(h, 200, None, raw=data, content_type="text/csv")
         return self.source(h, parsed.path, query)
 
     # ================================================================================================ the API
@@ -281,6 +324,27 @@ class MockCore:
                 return self.send(h, 202, {"accepted": True, "lease_id": int(m.group(1)), "status": "checking"}, extra)
             self.vector_released.append(int(m.group(1)))
             return self.send(h, 200, {"released": True, "lease_id": int(m.group(1))}, extra)
+        m = re.match(r"^fetch/(\d+)/(result|release)$", path)
+        if m and method == "POST":
+            if m.group(2) == "result":
+                self.fetch_results[int(m.group(1))] = body
+                return self.send(h, 202, {"accepted": True, "lease_id": int(m.group(1)), "status": "checking"}, extra)
+            self.fetch_released.append(int(m.group(1)))
+            return self.send(h, 200, {"released": True, "lease_id": int(m.group(1))}, extra)
+        m = re.match(r"^ner/(\d+)/(result|release)$", path)
+        if m and method == "POST":
+            if m.group(2) == "result":
+                self.ner_results[int(m.group(1))] = body
+                return self.send(h, 202, {"accepted": True, "lease_id": int(m.group(1)), "status": "checking"}, extra)
+            self.ner_released.append(int(m.group(1)))
+            return self.send(h, 200, {"released": True, "lease_id": int(m.group(1))}, extra)
+        m = re.match(r"^de/(\d+)/(result|release)$", path)
+        if m and method == "POST":
+            if m.group(2) == "result":
+                self.de_results[int(m.group(1))] = body
+                return self.send(h, 202, {"accepted": True, "job_id": int(m.group(1)), "status": "checking"}, extra)
+            self.de_released.append(int(m.group(1)))
+            return self.send(h, 200, {"released": True, "job_id": int(m.group(1))}, extra)
         m = re.match(r"^batches/([\w-]+)$", path)
         if m and method == "GET":
             return self.batch_status(h, m.group(1), extra)

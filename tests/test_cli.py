@@ -51,11 +51,13 @@ def test_login_remembers_the_device_without_the_token(served, fake_time, memory_
 
 
 def test_login_describes_the_computer_so_the_device_is_stored_with_it(served, fake_time, memory_keyring, monkeypatch):
-    from spacebio_satellite import vectors
+    from spacebio_satellite import de, ner, vectors
     monkeypatch.setattr(vectors, "installed", lambda: True)
+    monkeypatch.setattr(ner, "installed", lambda: True)
+    monkeypatch.setattr(de, "installed", lambda: True)
     main(["login", "--no-browser", "--label", "Home laptop"])
     sent = next(iter(served.device_codes.values()))
-    assert sent["label"] == "Home laptop" and sent["capabilities"] == ["embed/1", "harvest/1"]
+    assert sent["label"] == "Home laptop" and sent["capabilities"] == ["embed/1", "ner/1", "de/1", "fetch/1", "harvest/1"]
     assert {"cpus", "cpus_total", "gpu"} <= set(sent["machine"]) and sent["machine"]["cpus"] <= sent["machine"]["cpus_total"]
     assert not {"hostname", "serial", "model", "on_battery"} & set(sent["machine"])       # nothing that identifies the computer
 

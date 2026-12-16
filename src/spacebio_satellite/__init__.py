@@ -10,4 +10,7 @@ API_MAJOR = "1"                    # the contract's major version this client sp
 TASK_KINDS = ("harvest/1",)        # what this client can run; sent to the core as ``capabilities``
 RECORD_SCHEMAS = ("paper/1",)
 CHAT_KIND = "chat/1"               # language-model work on your local Ollama (``run --chat``; administrators' computers only)
+FETCH_KIND = "fetch/1"             # slow requests to a rate-limited public API (astronauts' flights); on by default, ``run --no-fetch`` turns it off
+NER_KIND = "ner/1"                 # genes, species, drugs and diseases in papers (needs the [entities] extra; ``run --no-entities`` turns it off)
+DE_KIND = "de/1"                   # gene expression comparisons of a study (needs the [expression] extra; ``run --no-expression`` turns it off)
 VECTOR_KIND = "embed/1"            # meaning-search vectors of papers (needs the [vectors] extra; ``run --no-vectors`` turns it off)

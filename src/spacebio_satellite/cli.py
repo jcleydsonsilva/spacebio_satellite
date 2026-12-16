@@ -11,7 +11,9 @@ import time
 import webbrowser
 from dataclasses import dataclass
 
-from . import RECORD_SCHEMAS, TASK_KINDS, VECTOR_KIND, __version__, auth
+from . import DE_KIND, FETCH_KIND, NER_KIND, RECORD_SCHEMAS, TASK_KINDS, VECTOR_KIND, __version__, auth
+from . import de as de_work
+from . import ner as ner_work
 from . import chat as chat_work
 from . import vectors as vector_work
 from . import machine as machine_info
@@ -96,7 +98,7 @@ def cmd_login(args, out):
         plan = machine_info.budget(computer)
     except ValueError:                                          # a bad SPACEBIO_SATELLITE_MAX_* value: describe the default budget; `run` explains the error
         plan = machine_info.budget(computer, str(max(1, computer.cpus // 2)), "50%" if computer.ram_gb else None)
-    kinds = ((VECTOR_KIND,) if vector_work.installed() else ()) + TASK_KINDS
+    kinds = ((VECTOR_KIND,) if vector_work.installed() else ()) + ((NER_KIND,) if ner_work.installed() else ()) + ((DE_KIND,) if de_work.installed() else ()) + (FETCH_KIND,) + TASK_KINDS
     result = auth.login(api, out, label=label, machine=machine_info.profile(computer, plan), capabilities=kinds, open_browser=not args.no_browser, sleep=DEPS.sleep, clock=DEPS.clock, opener=DEPS.opener)
     where = ctx.store.set(ctx.server, result["access_token"], allow_plaintext=args.allow_plaintext_token)
     ctx.settings.default_server = ctx.server
@@ -185,6 +187,10 @@ def cmd_status(args, out):
     lines.append(f"This machine  {machine_info.describe(computer, plan, battery)}")
     data["vectors_installed"] = vector_work.installed()
     lines.append("Vectors       " + ("ready (the [vectors] extra is installed)" if data["vectors_installed"] else f"not installed; {vector_work.INSTALL_HINT}"))
+    data["entities_installed"] = ner_work.installed()
+    lines.append("Entities      " + ("ready (the [entities] extra is installed)" if data["entities_installed"] else f"not installed; {ner_work.INSTALL_HINT}"))
+    data["expression_installed"] = de_work.installed()
+    lines.append("Expression    " + ("ready (the [expression] extra is installed)" if data["expression_installed"] else f"not installed; {de_work.INSTALL_HINT}"))
     lent = me.get("processing") or {}
     data["processing"] = lent
     if lent.get("tasks"):
@@ -253,6 +259,9 @@ def cmd_run(args, out):
         raise UsageError(str(exc)) from exc
     options.machine, options.pause_on_battery = machine_info.profile(computer, plan), not (args.allow_battery or os.environ.get(machine_info.ENV_ALLOW_BATTERY) == "1")
     options.vectors = not args.no_vectors and not options.chat_only and vector_work.installed()
+    options.expression = not args.no_expression and not options.chat_only and de_work.installed()
+    options.entities = not args.no_entities and not options.chat_only and ner_work.installed()
+    options.fetch = not args.no_fetch and not options.chat_only
     machine_info.apply_threads(plan.threads)
     if not args.no_nice:
         machine_info.lower_priority()
@@ -261,6 +270,14 @@ def cmd_run(args, out):
         out.say("Meaning-search vectors: on (the papers' vectors come before new searches; turn off with --no-vectors).")
     elif not args.no_vectors and not options.chat_only:
         out.say(f"Meaning-search vectors: off; to lend this computer for them too, {vector_work.INSTALL_HINT}.")
+    if options.entities:
+        out.say("Entities: on (genes, species, drugs and diseases are read in papers here; turn off with --no-entities).")
+    elif not args.no_entities and not options.chat_only:
+        out.say(f"Entities: off; to lend this computer for them too, {ner_work.INSTALL_HINT}.")
+    if options.expression:
+        out.say("Gene expression: on (studies that published only counts are compared with DESeq2 here; turn off with --no-expression).")
+    elif not args.no_expression and not options.chat_only:
+        out.say(f"Gene expression: off; to lend this computer for it too, {de_work.INSTALL_HINT}.")
     if options.chat or options.chat_only:
         try:
             chat_work.local_url(options.ollama)
@@ -287,7 +304,7 @@ def cmd_run(args, out):
     done = runner.stats
     elapsed = DEPS.clock() - began
     lines = [f"Done ({done.stopped_reason or 'finished'}) in {human_duration(elapsed)}: {done.tasks} task(s), {done.new} new paper(s), {done.completed} completed, +{done.points} points"
-             + (f", {done.rejected} rejected" if done.rejected else "") + (f", {done.chats} answer(s) written for SpaceBio" if done.chats else "") + (f", vectors for {done.vectors} paper(s)" if done.vectors else "")]
+             + (f", {done.rejected} rejected" if done.rejected else "") + (f", {done.chats} answer(s) written for SpaceBio" if done.chats else "") + (f", vectors for {done.vectors} paper(s)" if done.vectors else "") + (f", {done.comparisons} gene expression comparison(s)" if done.comparisons else "") + (f", entities of {done.entity_papers} paper(s)" if done.entity_papers else "") + (f", {done.fetched} slow request(s) for SpaceBio" if done.fetched else "")]
     out.result({"done": error is None, **done.as_dict(), "elapsed_s": int(elapsed), "dry_run": options.dry_run}, lines)
     if error is not None:
         raise error
@@ -493,6 +510,9 @@ def build_parser():
     p.add_argument("--max-cpu", metavar="N|P%", help="cores the work may use: a number (4) or a share (50%%); default half (or SPACEBIO_SATELLITE_MAX_CPU)")
     p.add_argument("--max-ram", metavar="GB|P%", help="memory the work may use: gigabytes (8, 8G) or a share (50%%); default half (or SPACEBIO_SATELLITE_MAX_RAM)")
     p.add_argument("--allow-battery", action="store_true", help="keep working on battery (by default a laptop waits until it is plugged in; or SPACEBIO_SATELLITE_ALLOW_BATTERY=1)")
+    p.add_argument("--no-fetch", action="store_true", help="do not fetch rate-limited public APIs slowly for SpaceBio (astronauts' flights)")
+    p.add_argument("--no-entities", action="store_true", help="do not read the entities of papers even when the [entities] extra is installed")
+    p.add_argument("--no-expression", action="store_true", help="do not compute gene expression comparisons even when the [expression] extra is installed")
     p.add_argument("--no-vectors", action="store_true", help="do not compute meaning-search vectors of papers even when the [vectors] extra is installed")
     p.add_argument("--no-nice", action="store_true", help="do not lower this program's priority (by default your own work on the computer comes first)")
     p.add_argument("--chat", action="store_true", help="also write for SpaceBio with your local Ollama (scripts of videos and posts; administrators' computers only)")

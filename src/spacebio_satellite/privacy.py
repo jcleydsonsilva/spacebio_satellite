@@ -12,6 +12,14 @@ SENT = [
      "tokens the model read and wrote"),
     ("only when the optional [vectors] part is installed (0.5.0 and later; --no-vectors turns it off): the meaning-search vectors this computer "
      "computed for the public paper abstracts SpaceBio sent (768 numbers per paper), how long it took and the processor time used"),
+    ("only when the optional [entities] part is installed (0.5.0 and later; --no-entities turns it off): the mentions of genes, species, drugs "
+     "and diseases this computer found in the public paper abstracts SpaceBio sent (their text and the models' scores), how long it took and the "
+     "processor time used"),
+    ("only when the optional [expression] part is installed (0.5.0 and later; --no-expression turns it off): the gene expression results this "
+     "computer computed from a public counts table (one row of numbers per gene and comparison), the table's checksum, how long it took and the "
+     "processor time used"),
+    ("for slow requests to a rate-limited public API (0.5.0 and later; --no-fetch turns it off): the public answers this computer fetched from "
+     "the hosts written into this program (Launch Library 2, for astronauts' flights), how long it took and the processor time used"),
     ("only with run --chat or --chat-only (SpaceBio's administrators' computers): the text your local language model (Ollama) wrote for the request "
      "SpaceBio sent, which is built from public SpaceBio records, and how long it took"),
 ]
@@ -47,6 +55,10 @@ CONTROL = [
      "is on battery: --max-cpu, --max-ram, --no-nice and --allow-battery change that."),
     ("With the [vectors] part, it only runs the one model and revision written into this program (it refuses any other, so SpaceBio cannot make it "
      "download anything else); SpaceBio re-computes a sample of the vectors, and one that does not agree counts a strike."),
+    ("With the [entities] part, it only runs the seven models and revisions written into this program (it refuses any other); SpaceBio reads a "
+     "sample of the papers again, and a reading that does not agree counts a strike."),
+    ("With the [expression] part, it downloads only the counts table the task names, only from the allowed public hosts (NASA OSDR, NCBI GEO), "
+     "within a size limit, and deletes it when the task ends; it runs only pydeseq2 0.4.12, and SpaceBio re-computes a sample of the comparisons."),
     "Run with --dry-run to see exactly what would be sent, without sending it.",
 ]
 

@@ -148,6 +148,24 @@ class ApiClient:
     def vectors_result(self, lease_id, body):
         return self._request("POST", f"vectors/{int(lease_id)}/result", body=body, idempotent=True)
 
+    def fetch_result(self, lease_id, body):
+        return self._request("POST", f"fetch/{int(lease_id)}/result", body=body, idempotent=True)
+
+    def fetch_release(self, lease_id):
+        return self._request("POST", f"fetch/{int(lease_id)}/release", body={}, idempotent=True)
+
+    def ner_result(self, lease_id, body):
+        return self._request("POST", f"ner/{int(lease_id)}/result", body=body, idempotent=True)
+
+    def ner_release(self, lease_id):
+        return self._request("POST", f"ner/{int(lease_id)}/release", body={}, idempotent=True)
+
+    def de_result(self, job_id, body):
+        return self._request("POST", f"de/{int(job_id)}/result", body=body, idempotent=True, timeout=300)
+
+    def de_release(self, job_id):
+        return self._request("POST", f"de/{int(job_id)}/release", body={}, idempotent=True)
+
     def vectors_release(self, lease_id):
         return self._request("POST", f"vectors/{int(lease_id)}/release", body={}, idempotent=True)
 

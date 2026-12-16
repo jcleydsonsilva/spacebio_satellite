@@ -34,6 +34,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "build>=1"]
 vectors = ["sentence-transformers>=2.7", "torch>=2.1"]      # embed/1: meaning-search vectors (about 2 GB)
+entities = ["transformers>=4.40", "torch>=2.1"]             # ner/1: genes, species, drugs and diseases in papers (then about 3 to 6 GB of models)
+expression = ["pydeseq2==0.4.12", "pandas>=2.2,<3", "anndata>=0.10.9,<0.12"]     # de/1: gene expression comparisons (the core checks the exact pydeseq2 version)
 
 [project.urls]
 Homepage = "https://www.spacebio.space"

@@ -2,13 +2,21 @@
 
 ## 0.5.0 (2026-12-15)
 
-Contract v1, additive kind `embed/1`.
+Contract v1, additive kinds `embed/1`, `ner/1`, `de/1` and `fetch/1`.
+
+* **Slow requests for SpaceBio.** Some public sources limit each internet address: Launch Library 2 answers 15 requests an hour, so SpaceBio links the flights of only five astronauts a day. The program now offers `fetch/1` by default: SpaceBio lends a few addresses it wrote, the program fetches them from your address, one every four minutes (never more than one a minute), and sends the answers as they came. It only contacts the hosts written into it (`ll.thespacedevs.com`), honours the source's `Retry-After` and uses almost no processor time. SpaceBio fetches one again before using them. `--no-fetch` turns it off.
+
+* **Entities of papers.** With the optional extra installed (`pip install "spacebio-satellite[entities]"`, PyTorch and transformers), the program also offers `ner/1`: SpaceBio lends a handful of papers waiting in its entity queue and the program reads their public titles and abstracts with seven biomedical models (PubMedBERT "BENT" and BioBERT) to find the genes, species, drugs and diseases written in them. SpaceBio reads a sample again before saving anything, then confirms every name with NCBI itself. The models (about 3 to 6 GB) are downloaded from Hugging Face the first time. `--no-entities` turns it off; without the extra nothing changes.
+* **Only the pinned models.** The program runs exactly the seven models at the revisions written into it, and refuses a task that names any other, so the server can never make your computer download something else.
+
+* **Gene expression comparisons.** With the optional extra installed (`pip install "spacebio-satellite[expression]"`, pydeseq2 0.4.12 and its scientific libraries), the program also offers `de/1`: SpaceBio lends one study that published only its raw read counts (NASA OSDR or NCBI GEO) and the comparisons to make (for example spaceflight vs ground control). The program downloads the public counts table from the allowed hosts only, checks its SHA-256, runs DESeq2 on every comparison and sends the results. SpaceBio re-computes a sample of the comparisons before loading them. The table is deleted when the task ends. `--no-expression` turns it off; without the extra nothing changes.
+* **Only the pinned engine.** A study must be computed with pydeseq2 0.4.12, the version the server uses to check it; a task that names another engine or version is refused.
 
 * **Meaning-search vectors.** With the optional extra installed (`pip install "spacebio-satellite[vectors]"`, PyTorch and sentence-transformers, about 2 GB), the program also offers `embed/1`: SpaceBio lends a handful of papers that have no vector yet, the program turns their public abstracts into vectors with the S-BioBert model and sends them back. SpaceBio re-computes a sample before saving them. These come before new paper searches. `--no-vectors` turns it off; without the extra nothing changes.
 * **Only the pinned model.** The program runs exactly one model at one revision, written into the program, and refuses a task that names any other, so the server can never make your computer download something else. The model (about 420 MB) is downloaded from Hugging Face the first time.
 * It uses the cores you allow (`--max-cpu`) and the graphics acceleration it found (`mps`, `cuda`), falling back to the processor if that fails.
 * Paper searches now reach back to **1950**: the server shares the historical collection with the satellites, oldest years first. Nothing to change on your side.
-* `status` says whether the vectors part is installed; `privacy` lists what it sends.
+* `status` says whether the vectors, entities and expression parts are installed; `privacy` lists what they send.
 * `status` shows small totals in minutes and seconds ("13 s of processor time"), not "0 h".
 * A Keychain entry for the same server left by another copy of the program (macOS error -25244) is replaced instead of stopping the login; if the Keychain still refuses, the message says which entry to delete.
 * **`login` describes the computer.** With the login request it sends the same rounded description as a request for work (cores, memory, the default budget, free disk, acceleration) and the kinds of work it can run. The approval page shows them, and SpaceBio stores them with the new device and its name.
