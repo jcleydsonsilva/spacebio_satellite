@@ -122,6 +122,12 @@ spacebio-satellite run --max-cpu 75% --max-ram 12G        # lend more of a big c
 | `--max-ram GB\|P%` | Memory the work may use: gigabytes (`8`, `8G`) or a share (`50%`). Default: half. Also `SPACEBIO_SATELLITE_MAX_RAM`. |
 | `--allow-battery` | Keep working on battery. By default a laptop waits until it is plugged in. Also `SPACEBIO_SATELLITE_ALLOW_BATTERY=1`. |
 | `--no-nice` | Do not lower the program's priority. By default your own programs come first. |
+| `--raw-reads` | Also quantify raw sequencing reads with fastp and Salmon (`quant/2`, see below). Off by default: each run is a large download. |
+| `--raw-reads-max-gb GB` | The largest run to take (default 5). |
+| `--amplicon` | Also make 16S/ITS microbiome tables with DADA2 and IDTAXA (`amplicon/1`, see below). Off by default: each study is a large download. |
+| `--amplicon-max-gb GB` | The largest study to take (default 5). |
+| `--metagenome` | Also profile shotgun metagenomics samples with MetaPhlAn 4 (`metagenome/1`, see below). Needs about 32 GB of memory and 40 GB of disk; off by default. |
+| `--metagenome-max-gb GB` | The largest sample to take (default 5). |
 
 ### Fitting the work to your computer
 
@@ -136,6 +142,41 @@ With no limit given, `run` works until you press **Ctrl-C**. The first Ctrl-C fi
 ### Meaning-search vectors
 
 With the `vectors` extra installed, `run` also offers `embed/1` (turn it off with `--no-vectors`): SpaceBio lends a handful of papers that have no vector yet, the program reads their public abstracts with the S-BioBert model and sends back the vectors (768 numbers per paper). This work comes before new paper searches. The program runs **only** the model and revision written into it and refuses a task that names any other, so SpaceBio can never make it download something else; the model (about 420 MB) is downloaded from Hugging Face the first time. SpaceBio re-computes a sample of every lease before saving anything, and one vector that does not agree counts a strike. It uses the cores you allow and the graphics acceleration it found (`mps`, `cuda`).
+
+### Raw reads
+
+Many studies of NASA OSDR and NCBI GEO published only their FASTQ files. With `run --raw-reads` the program also offers `quant/1`: SpaceBio lends **one sequencing run**, and the program
+
+1. installs the toolbox the task names once: micromamba (official build, SHA-256 checked) and then fastp 1.4, Salmon 2.13, sra-tools and Snakemake as conda packages from conda-forge and bioconda, each checked by SHA-256 against SpaceBio's pinned list and installed offline (about 80 to 150 MB; no admin rights, no conda needed);
+2. downloads the organism's reference once, from Ensembl files whose SHA-256 is checked; its own Snakemake workflow builds the index from them (about 1 GB on disk and 4 GB of memory for a minute for human; kept for the next runs);
+3. **streams the reads from ENA or OSDR into fastp: the downloaded reads are never written to your disk**, and their md5 is computed on the way. fastp trims adapters and low-quality bases and drops reads that become too short; what it keeps is written compressed in a temporary folder, read by Salmon and deleted (so a run needs about as much free disk as its download while it runs); its HTML quality report stays on your computer (`quant/reports/<run>.fastp.html`) (a run found only in the NCBI SRA is a `.sra` file: written to a temporary folder, checked, turned into FASTQ with `fasterq-dump` and deleted);
+4. sends nothing if an md5 or a size differs from the archive's; otherwise sends the gene counts, Salmon's summary and fastp's summary (reads in and kept, quality, adapters).
+
+The workflow (`workflows/quant.smk`) is part of this program: SpaceBio names it and can never send code to run. Salmon 2 gives byte-identical results on every computer, so SpaceBio checks a run by lending it to someone else and comparing. When every run of a study is done, SpaceBio adds them up into a counts table that `de/1` then compares. macOS and Linux only (on Windows, use WSL). `--raw-reads-max-gb` sets the largest run you accept (runs go from under 0.1 GB to 20 GB).
+
+### Microbiome tables (16S and ITS)
+
+Some amplicon studies of NASA OSDR published only their raw reads. With `run --amplicon` the program also offers `amplicon/1`: SpaceBio lends **one target of one study** (16S or ITS, all its samples, since DADA2 learns its error model from the whole run), and the program
+
+1. installs the `amplicon-1` toolbox once (R 4.5, dada2 1.38, DECIPHER 3.6 and cutadapt 5.2 as conda packages, each checked by SHA-256; about 400 MB);
+2. downloads DECIPHER's training set once (SILVA r138.2 for 16S, 300 MB; UNITE 2025 for ITS, 120 MB), checked by SHA-256 and kept;
+3. downloads the reads into a temporary folder, checking each file's size, md5 and read count against the archive;
+4. cuts the primers when the reads still have them, chooses the truncation from the read quality, and runs DADA2 and IDTAXA with the settings NASA GeneLab uses (`workflows/amplicon.R`, part of this program);
+5. sends the three tables (taxonomy and counts, ASV sequences, reads kept at each step) and deletes the reads.
+
+DADA2 gives the same tables on every computer, so SpaceBio checks a study by lending it to someone else. A study needs free disk for its reads while it runs (`--amplicon-max-gb`, default 5 GB). macOS and Linux only (on Windows, use WSL).
+
+### Shotgun metagenomes
+
+Some shotgun metagenomics studies of NASA OSDR published only their reads. With `run --metagenome` the program also offers `metagenome/1`: SpaceBio lends **one sample**, and the program
+
+1. installs the `metagenome-1` toolbox once (MetaPhlAn 4.1, bowtie2 and fastp as conda packages, each checked by SHA-256; about 850 MB);
+2. downloads MetaPhlAn's database and its prebuilt bowtie2 index once (3.3 GB and 23 GB, as `metaphlan --install` does, each checked against SpaceBio's pin; nothing is built here);
+3. downloads the sample's reads into a temporary folder, checking each file's size, md5 and read count against the archive;
+4. runs fastp and MetaPhlAn with the settings of NASA GeneLab's pipeline (GL-DPPD-7107-B);
+5. sends MetaPhlAn's profile (the share of each species) and fastp's summary, and deletes the reads.
+
+MetaPhlAn keeps its index in memory: SpaceBio lends these samples only to a computer that allows about 32 GB of memory and 40 GB of free disk. MetaPhlAn gives the same profile on every computer, so SpaceBio checks a sample by lending it to someone else. macOS and Linux only (on Windows, use WSL).
 
 ### Scripts
 
@@ -180,6 +221,9 @@ The program runs the exact request SpaceBio sends on your local Ollama and sends
 | Access token | Your OS keyring (macOS Keychain, Windows Credential Locker, Secret Service/KWallet on Linux). Never in the settings file. |
 | Settings (server, device label, token expiry; **no secrets**) | `config.json` in the platform config folder (`~/Library/Application Support/spacebio-satellite`, `~/.config/spacebio-satellite`, `%APPDATA%\spacebio-satellite`...) |
 | Outbox and history | `outbox.sqlite3` in the platform data folder |
+| Toolbox (micromamba, fastp, Salmon, sra-tools, Snakemake), reference indexes and fastp reports (`--raw-reads` only) | `quant/` in the platform data folder; delete it to free the space (it is made again when needed); the toolbox environment itself goes to `~/Library/Caches/spacebio-satellite/` (`~/.cache/spacebio-satellite/` on Linux) when the data folder's path has a space, as on macOS |
+| Toolbox (R, dada2, DECIPHER, cutadapt) and IDTAXA training sets (`--amplicon` only) | `amplicon/` in the platform data folder; delete it to free the space (it is made again when needed); the toolbox environment itself goes to `~/Library/Caches/spacebio-satellite/` (`~/.cache/spacebio-satellite/` on Linux) when the data folder's path has a space, as on macOS |
+| Toolbox (MetaPhlAn, bowtie2, fastp) and MetaPhlAn's database and index, about 22 GB (`--metagenome` only) | `metagenome/` in the platform data folder, or `~/Library/Caches/spacebio-satellite/` (`~/.cache/spacebio-satellite/` on Linux) when that folder's path has a space; delete it to free the space |
 
 If your machine has no usable keyring (a headless server, a container) `login` refuses to store the token unless you choose: set the `SPACEBIO_SATELLITE_TOKEN` environment variable, or pass `--allow-plaintext-token` to keep it in a file only you can read (mode 0600). `doctor` tells you which situation you are in.
 

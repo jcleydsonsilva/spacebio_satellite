@@ -9,6 +9,8 @@ Safety nets, all from the contract:
 """
 from __future__ import annotations
 
+import os
+
 import json
 import time
 import uuid
@@ -16,9 +18,12 @@ from dataclasses import dataclass, field
 
 import requests
 
-from . import CHAT_KIND, COLLECT_KIND, DE_KIND, FETCH_KIND, NER_KIND, TASK_KINDS, VECTOR_KIND
+from . import AMPLICON_KIND, CHAT_KIND, COLLECT_KIND, DE_KIND, FETCH_KIND, METAGENOME_KIND, NER_KIND, QUANT_KIND, TASK_KINDS, VECTOR_KIND
+from . import amplicon as amplicon_work
+from . import metagenome as metagenome_work
 from . import fetch as fetch_work
 from . import de as de_work
+from . import quant as quant_work
 from . import ner as ner_work
 from . import vectors as vector_work
 from . import chat as chat_work
@@ -67,6 +72,13 @@ class RunOptions:
     expression: bool = False               # also compute gene expression comparisons (de/1); cli turns it on when the [expression] extra is installed
     entities: bool = False                 # also read the entities of papers (ner/1); cli turns it on when the [entities] extra is installed
     fetch: bool = False                    # also fetch a rate-limited public API slowly (fetch/1); cli turns it on unless --no-fetch
+    raw_reads: bool = False                # also quantify raw reads with Salmon (quant/1): off unless --raw-reads (large downloads)
+    raw_reads_max_gb: float = quant_work.DEFAULT_MAX_GB    # the largest run this computer takes
+    data_dir: str = ""                     # where Salmon and the reference indexes are kept (quant/1)
+    amplicon: bool = False                 # also make 16S/ITS tables with DADA2 (amplicon/1): off unless --amplicon (large downloads)
+    amplicon_max_gb: float = amplicon_work.DEFAULT_MAX_GB    # the largest study target this computer takes
+    metagenome: bool = False               # also profile shotgun samples with MetaPhlAn (metagenome/1): off unless --metagenome (24 GB of memory)
+    metagenome_max_gb: float = metagenome_work.DEFAULT_MAX_GB    # the largest sample this computer takes
 
 
 @dataclass
@@ -87,6 +99,9 @@ class RunStats:
     comparisons: int = 0
     entity_papers: int = 0
     fetched: int = 0
+    runs_quantified: int = 0
+    amplicon_tables: int = 0
+    metagenome_profiles: int = 0
 
     def as_dict(self):
         return dict(vars(self))
@@ -124,6 +139,8 @@ class Runner:
         self.limits: dict = {}
         self.last_claim: float | None = None
         self.stats = RunStats()
+        self._amplicon_refused = {}                                    # studies that could not be done here in this run
+        self._metagenome_refused = {}                                  # samples that could not be done here in this run
         self.unchecked = 0                 # batches in a row whose verdict did not arrive in time
 
     # ================================================================================================ the loop
@@ -219,9 +236,12 @@ class Runner:
                 self._nap(wait)
         self.last_claim = self.clock()
         try:
-            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + ((VECTOR_KIND,) if options.vectors and not options.chat_only else ()) + ((NER_KIND,) if options.entities and not options.chat_only else ()) + ((DE_KIND,) if options.expression and not options.chat_only else ()) + ((FETCH_KIND, COLLECT_KIND) if options.fetch and not options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
+            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + ((VECTOR_KIND,) if options.vectors and not options.chat_only else ()) + ((NER_KIND,) if options.entities and not options.chat_only else ()) + ((DE_KIND,) if options.expression and not options.chat_only else ()) + ((QUANT_KIND,) if options.raw_reads and not options.chat_only else ()) + ((AMPLICON_KIND,) if options.amplicon and not options.chat_only else ()) + ((METAGENOME_KIND,) if options.metagenome and not options.chat_only else ()) + ((FETCH_KIND, COLLECT_KIND) if options.fetch and not options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
             answer = self.api.claim(capabilities=kinds, focus=options.focus, focus_only=options.focus_only, skip_sources=self._active_skips(options),
-                                    max_tasks=1, dry_run=options.dry_run, machine=options.machine)
+                                    max_tasks=1, dry_run=options.dry_run, machine=options.machine,
+                                    quant_max_run_gb=options.raw_reads_max_gb if options.raw_reads else None,
+                                    amplicon_max_gb=options.amplicon_max_gb if options.amplicon else None,
+                                    metagenome_max_gb=options.metagenome_max_gb if options.metagenome else None)
         except RateLimited as exc:
             return {"tasks": [], "reason": "slow_down", "retry_after": exc.retry_after or 30}
         self.limits.update(answer.get("limits") or {})
@@ -266,6 +286,15 @@ class Runner:
         if task.get("kind") == DE_KIND and options.expression:
             stats.tasks -= 1
             return self._de(task, options)
+        if task.get("kind") == QUANT_KIND and options.raw_reads:
+            stats.tasks -= 1
+            return self._quant(task, options)
+        if task.get("kind") == AMPLICON_KIND and options.amplicon:
+            stats.tasks -= 1
+            return self._amplicon(task, options)
+        if task.get("kind") == METAGENOME_KIND and options.metagenome:
+            stats.tasks -= 1
+            return self._metagenome(task, options)
         if task.get("kind") not in TASK_KINDS:
             return self._release(task, "unsupported_kind", f"kind {task.get('kind')}", options)
         source = get_source(source_name)
@@ -464,6 +493,119 @@ class Runner:
             return None
         self.stats.comparisons += count
         self.out.stamp(f"gene expression {jid}: {count} comparison(s) · {body['seconds']:.0f} s · sent for checking")
+        return None
+
+    def _quant(self, task, options):
+        """One sequencing run: Salmon reads it straight from the archive (never stored here); the core compares with another computer's result."""
+        lid, run = task.get("id"), task.get("run") or {}
+        size = sum(int(f.get("bytes") or 0) for f in run.get("files") or []) / 1e9
+        self.out.stamp(f"raw reads {lid} · {task.get('study', '?')} · {run.get('accession', '?')} · {size:.1f} GB streamed into Salmon")
+        machine = options.machine or {}
+        try:
+            body = quant_work.run(task, cache=os.path.join(options.data_dir or ".", "quant"), api=self.api, threads=machine.get("cpus"),
+                                  max_gb=options.raw_reads_max_gb, clock=self.clock, say=lambda text: self.out.stamp(f"   {text}"))
+        except (quant_work.QuantRefused, quant_work.QuantFailed) as exc:
+            self.out.warn(f"raw reads {lid}: {exc}")
+            if isinstance(exc, quant_work.QuantRefused) and not quant_work.supported():
+                options.raw_reads = False                          # this computer cannot run Salmon: do not ask again in this run
+            try:
+                self.api.quant_release(lid)
+            except (ApiError, NetworkError):
+                pass
+            return None
+        try:
+            answer = self.api.quant_result(lid, body)
+        except (ApiError, NetworkError) as exc:
+            self.out.warn(f"could not send the counts of {run.get('accession')} ({exc}); the run goes back to the queue")
+            if isinstance(exc, ApiError) and getattr(exc, "status", None) == 422:     # refused for good: give it back now, not when the lease ends
+                try:
+                    self.api.quant_release(lid)
+                except (ApiError, NetworkError):
+                    pass
+            return None
+        self.stats.runs_quantified += 1
+        meta = body.get("meta") or {}
+        status = "done" if (answer or {}).get("status") == "done" else "waiting for a second computer to agree"
+        self.out.stamp(f"raw reads {lid}: {meta.get('num_processed', 0):,} reads, {meta.get('percent_mapped', 0):.0f}% mapped · {body['seconds']:.0f} s · {status}")
+        return None
+
+    def _amplicon(self, task, options):
+        """One 16S or ITS target of a study: its reads are downloaded to a temporary folder, DADA2 and IDTAXA run, the folder is deleted."""
+        lid = task.get("id")
+        size = sum(int(f.get("bytes") or 0) for s in task.get("samples") or [] for f in s.get("files") or []) / 1e9
+        name = f"{task.get('accession', '?')} {task.get('target', '?')}"
+        self.out.stamp(f"amplicon {lid} · {name} · {len(task.get('samples') or [])} samples · {size:.1f} GB of reads")
+        machine = options.machine or {}
+        try:
+            body = amplicon_work.run(task, cache=os.path.join(options.data_dir or ".", "amplicon"), api=self.api, threads=machine.get("cpus"),
+                                     max_gb=options.amplicon_max_gb, clock=self.clock, say=lambda text: self.out.stamp(f"   {text}"))
+        except (amplicon_work.AmpliconRefused, amplicon_work.AmpliconFailed) as exc:
+            self.out.warn(f"amplicon {lid}: {exc}")
+            self._amplicon_refused.setdefault(name, 0)
+            self._amplicon_refused[name] += 1
+            if isinstance(exc, amplicon_work.AmpliconSetupFailed) or (isinstance(exc, amplicon_work.AmpliconRefused) and not amplicon_work.supported()):
+                options.amplicon = False                           # this computer cannot run the toolbox: do not ask again in this run
+                self.out.warn("amplicon work is off for this run (the toolbox could not be installed here)")
+            elif self._amplicon_refused[name] >= 2:                # the server lent the same study again: do not loop on it
+                options.amplicon = False
+                self.out.warn(f"amplicon work is off for this run ({name} was offered again after it could not be done here)")
+            try:
+                self.api.amplicon_release(lid)
+            except (ApiError, NetworkError):
+                pass
+            return None
+        try:
+            answer = self.api.amplicon_result(lid, body)
+        except (ApiError, NetworkError) as exc:
+            self.out.warn(f"could not send the tables of {name} ({exc}); the study goes back to the queue")
+            if isinstance(exc, ApiError) and getattr(exc, "status", None) == 422:
+                try:
+                    self.api.amplicon_release(lid)
+                except (ApiError, NetworkError):
+                    pass
+            return None
+        self.stats.amplicon_tables += 1
+        status = "done" if (answer or {}).get("status") == "done" else "waiting for a second computer to agree"
+        self.out.stamp(f"amplicon {lid}: {amplicon_work.summary(body)} · {body['seconds']:.0f} s · {status}")
+        return None
+
+    def _metagenome(self, task, options):
+        """One shotgun sample: its reads are downloaded to a temporary folder, fastp and MetaPhlAn run, the folder is deleted."""
+        lid = task.get("id")
+        size = sum(int(f.get("bytes") or 0) for f in task.get("files") or []) / 1e9
+        name = f"{task.get('accession', '?')} {task.get('sample', '?')}"
+        self.out.stamp(f"metagenome {lid} · {name} · {size:.2f} GB of reads")
+        machine = options.machine or {}
+        try:
+            body = metagenome_work.run(task, cache=os.path.join(options.data_dir or ".", "metagenome"), api=self.api, threads=machine.get("cpus"),
+                                       max_gb=options.metagenome_max_gb, clock=self.clock, say=lambda text: self.out.stamp(f"   {text}"))
+        except (metagenome_work.MetagenomeRefused, metagenome_work.MetagenomeFailed) as exc:
+            self.out.warn(f"metagenome {lid}: {exc}")
+            self._metagenome_refused[name] = self._metagenome_refused.get(name, 0) + 1
+            if isinstance(exc, metagenome_work.MetagenomeSetupFailed) or (isinstance(exc, metagenome_work.MetagenomeRefused) and not metagenome_work.supported()):
+                options.metagenome = False                         # the toolbox or the database cannot be set up here: do not ask again in this run
+                self.out.warn("metagenome work is off for this run (the toolbox or MetaPhlAn's database could not be set up here)")
+            elif self._metagenome_refused[name] >= 2:              # the server lent the same sample again: do not loop on it
+                options.metagenome = False
+                self.out.warn(f"metagenome work is off for this run ({name} was offered again after it could not be done here)")
+            try:
+                self.api.metagenome_release(lid)
+            except (ApiError, NetworkError):
+                pass
+            return None
+        try:
+            answer = self.api.metagenome_result(lid, body)
+        except (ApiError, NetworkError) as exc:
+            self.out.warn(f"could not send the profile of {name} ({exc}); the sample goes back to the queue")
+            if isinstance(exc, ApiError) and getattr(exc, "status", None) == 422:
+                try:
+                    self.api.metagenome_release(lid)
+                except (ApiError, NetworkError):
+                    pass
+            return None
+        self.stats.metagenome_profiles += 1
+        status = "done" if (answer or {}).get("status") == "done" else "waiting for a second computer to agree"
+        self.out.stamp(f"metagenome {lid}: {metagenome_work.summary(body)} · {body['seconds']:.0f} s · {status}")
         return None
 
     def _release(self, task, reason, detail, options):

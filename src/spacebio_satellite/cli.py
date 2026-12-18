@@ -13,6 +13,9 @@ from dataclasses import dataclass
 
 from . import COLLECT_KIND, DE_KIND, FETCH_KIND, NER_KIND, RECORD_SCHEMAS, TASK_KINDS, VECTOR_KIND, __version__, auth
 from . import de as de_work
+from . import amplicon as amplicon_work
+from . import metagenome as metagenome_work
+from . import quant as quant_work
 from . import ner as ner_work
 from . import chat as chat_work
 from . import vectors as vector_work
@@ -262,6 +265,19 @@ def cmd_run(args, out):
     options.expression = not args.no_expression and not options.chat_only and de_work.installed()
     options.entities = not args.no_entities and not options.chat_only and ner_work.installed()
     options.fetch = not args.no_fetch and not options.chat_only
+    options.raw_reads = bool(args.raw_reads) and not options.chat_only
+    options.raw_reads_max_gb = args.raw_reads_max_gb or quant_work.DEFAULT_MAX_GB
+    options.data_dir = str(ctx.paths.data_dir)
+    if options.raw_reads and not quant_work.supported():
+        raise UsageError(f"--raw-reads needs macOS or Linux (the toolbox has no build for {quant_work.platform_key()}; on Windows use WSL)")
+    options.amplicon = bool(args.amplicon) and not options.chat_only
+    options.amplicon_max_gb = args.amplicon_max_gb or amplicon_work.DEFAULT_MAX_GB
+    if options.amplicon and not amplicon_work.supported():
+        raise UsageError(f"--amplicon needs macOS or Linux (the toolbox has no build for {quant_work.platform_key()}; on Windows use WSL)")
+    options.metagenome = bool(args.metagenome) and not options.chat_only
+    options.metagenome_max_gb = args.metagenome_max_gb or metagenome_work.DEFAULT_MAX_GB
+    if options.metagenome and not metagenome_work.supported():
+        raise UsageError(f"--metagenome needs macOS or Linux (the toolbox has no build for {quant_work.platform_key()}; on Windows use WSL)")
     machine_info.apply_threads(plan.threads)
     if not args.no_nice:
         machine_info.lower_priority()
@@ -278,6 +294,8 @@ def cmd_run(args, out):
         out.say("Gene expression: on (studies that published only counts are compared with DESeq2 here; turn off with --no-expression).")
     elif not args.no_expression and not options.chat_only:
         out.say(f"Gene expression: off; to lend this computer for it too, {de_work.INSTALL_HINT}.")
+    if options.raw_reads:
+        out.say(f"Raw reads: on (runs of up to {options.raw_reads_max_gb:g} GB are streamed from ENA/OSDR into Salmon, never stored; change with --raw-reads-max-gb).")
     if options.chat or options.chat_only:
         try:
             chat_work.local_url(options.ollama)
@@ -304,7 +322,7 @@ def cmd_run(args, out):
     done = runner.stats
     elapsed = DEPS.clock() - began
     lines = [f"Done ({done.stopped_reason or 'finished'}) in {human_duration(elapsed)}: {done.tasks} task(s), {done.new} new paper(s), {done.completed} completed, +{done.points} points"
-             + (f", {done.rejected} rejected" if done.rejected else "") + (f", {done.chats} answer(s) written for SpaceBio" if done.chats else "") + (f", vectors for {done.vectors} paper(s)" if done.vectors else "") + (f", {done.comparisons} gene expression comparison(s)" if done.comparisons else "") + (f", entities of {done.entity_papers} paper(s)" if done.entity_papers else "") + (f", {done.fetched} slow request(s) for SpaceBio" if done.fetched else "")]
+             + (f", {done.rejected} rejected" if done.rejected else "") + (f", {done.chats} answer(s) written for SpaceBio" if done.chats else "") + (f", vectors for {done.vectors} paper(s)" if done.vectors else "") + (f", {done.comparisons} gene expression comparison(s)" if done.comparisons else "") + (f", entities of {done.entity_papers} paper(s)" if done.entity_papers else "") + (f", {done.fetched} slow request(s) for SpaceBio" if done.fetched else "") + (f", {done.runs_quantified} sequencing run(s) quantified" if done.runs_quantified else "") + (f", {done.amplicon_tables} amplicon table(s) made" if done.amplicon_tables else "") + (f", {done.metagenome_profiles} shotgun sample(s) profiled" if done.metagenome_profiles else "")]
     out.result({"done": error is None, **done.as_dict(), "elapsed_s": int(elapsed), "dry_run": options.dry_run}, lines)
     if error is not None:
         raise error
@@ -513,6 +531,12 @@ def build_parser():
     p.add_argument("--no-fetch", action="store_true", help="do not make requests to public research databases for SpaceBio (astronauts' flights, the weekly collections)")
     p.add_argument("--no-entities", action="store_true", help="do not read the entities of papers even when the [entities] extra is installed")
     p.add_argument("--no-expression", action="store_true", help="do not compute gene expression comparisons even when the [expression] extra is installed")
+    p.add_argument("--raw-reads", action="store_true", help="also quantify raw sequencing reads with Salmon (studies that published only FASTQ files): large downloads, so off by default")
+    p.add_argument("--amplicon", action="store_true", help="also make 16S/ITS microbiome tables with DADA2 (amplicon studies that published only their reads): large downloads, so off by default")
+    p.add_argument("--metagenome", action="store_true", help="also profile shotgun metagenomics samples with MetaPhlAn 4 (studies that published only their reads): needs about 24 GB of memory and 30 GB of disk, so off by default")
+    p.add_argument("--metagenome-max-gb", type=float, metavar="GB", help=f"the largest sample to download for --metagenome (default {metagenome_work.DEFAULT_MAX_GB:g} GB; deleted after each task)")
+    p.add_argument("--amplicon-max-gb", type=float, metavar="GB", help=f"the largest study to download for --amplicon (default {amplicon_work.DEFAULT_MAX_GB:g} GB; deleted after each task)")
+    p.add_argument("--raw-reads-max-gb", type=float, metavar="GB", help=f"the largest run to download (default {quant_work.DEFAULT_MAX_GB:g} GB; the reads are streamed, not stored)")
     p.add_argument("--no-vectors", action="store_true", help="do not compute meaning-search vectors of papers even when the [vectors] extra is installed")
     p.add_argument("--no-nice", action="store_true", help="do not lower this program's priority (by default your own work on the computer comes first)")
     p.add_argument("--chat", action="store_true", help="also write for SpaceBio with your local Ollama (scripts of videos and posts; administrators' computers only)")
