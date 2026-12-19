@@ -126,8 +126,9 @@ spacebio-satellite run --max-cpu 75% --max-ram 12G        # lend more of a big c
 | `--raw-reads-max-gb GB` | The largest run to take (default 5). |
 | `--amplicon` | Also make 16S/ITS microbiome tables with DADA2 and IDTAXA (`amplicon/1`, see below). Off by default: each study is a large download. |
 | `--amplicon-max-gb GB` | The largest study to take (default 5). |
-| `--metagenome` | Also profile shotgun metagenomics samples with MetaPhlAn 4 (`metagenome/1`, see below). Needs about 32 GB of memory and 40 GB of disk; off by default. |
-| `--metagenome-max-gb GB` | The largest sample to take (default 5). |
+| `--metagenome` | Also profile shotgun metagenomics samples with MetaPhlAn 4 (`metagenome/1`, see below). Needs about 24 GB of memory and 40 GB of disk; off by default. |
+| `--kraken` | Also profile shotgun metagenomics samples with Kraken2 (`kraken/1`, see below), GeneLab's lighter method. Needs about 12 GB of memory and 20 GB of disk; off by default. |
+| `--metagenome-max-gb GB` | The largest sample to take with `--metagenome` or `--kraken` (default 5). |
 
 ### Fitting the work to your computer
 
@@ -176,7 +177,9 @@ Some shotgun metagenomics studies of NASA OSDR published only their reads. With 
 4. runs fastp and MetaPhlAn with the settings of NASA GeneLab's pipeline (GL-DPPD-7107-B);
 5. sends MetaPhlAn's profile (the share of each species) and fastp's summary, and deletes the reads.
 
-MetaPhlAn keeps its index in memory: SpaceBio lends these samples only to a computer that allows about 32 GB of memory and 40 GB of free disk. MetaPhlAn gives the same profile on every computer, so SpaceBio checks a sample by lending it to someone else. macOS and Linux only (on Windows, use WSL).
+MetaPhlAn keeps its index in memory: SpaceBio lends these samples only to a computer that allows about 24 GB of memory and 40 GB of free disk. MetaPhlAn gives the same profile on every computer, so SpaceBio checks a sample by lending it to someone else. macOS and Linux only (on Windows, use WSL).
+
+**Less memory?** With `run --kraken` the program offers `kraken/1` instead (or as well): the same samples, profiled with Kraken2 2.1.6 as step 19 of GeneLab's pipeline, with Kraken2's PlusPFP database capped at 8 GB (5.5 GB download, checked against the publisher's md5; 8.6 GB kept). It needs about 12 GB of memory and 20 GB of free disk. Only Kraken2's report (how many reads went to each taxon) and fastp's summary are sent. Kraken2 classifies fewer reads than with GeneLab's full 167 GB database, so its tables are kept apart from MetaPhlAn's.
 
 ### Scripts
 

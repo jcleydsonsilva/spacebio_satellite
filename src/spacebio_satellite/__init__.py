@@ -15,6 +15,7 @@ FETCH_KIND = "fetch/1"             # slow requests to a rate-limited public API 
 NER_KIND = "ner/1"                 # genes, species, drugs and diseases in papers (needs the [entities] extra; ``run --no-entities`` turns it off)
 DE_KIND = "de/1"                   # gene expression comparisons of a study (needs the [expression] extra; ``run --no-expression`` turns it off)
 METAGENOME_KIND = "metagenome/1"   # MetaPhlAn profile of one shotgun sample of a study that published only its reads (``run --metagenome``: 24 GB of memory)
+KRAKEN_KIND = "kraken/1"           # Kraken2 report of the same samples, for computers with less memory (``run --kraken``: 12 GB of memory)
 AMPLICON_KIND = "amplicon/1"       # 16S/ITS tables of a study that published only its reads (DADA2 + IDTAXA; ``run --amplicon`` turns it on: large downloads)
 QUANT_KIND = "quant/1"             # gene counts of one run of a study that published only its reads (Salmon; ``run --raw-reads`` turns it on: large downloads)
 VECTOR_KIND = "embed/1"            # meaning-search vectors of papers (needs the [vectors] extra; ``run --no-vectors`` turns it off)

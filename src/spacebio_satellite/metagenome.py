@@ -13,7 +13,7 @@ as conda packages pinned by SHA-256). This program:
 5. sends back MetaPhlAn's profile (the share of each species) and fastp's summary, and deletes the reads.
 
 MetaPhlAn gives the same profile on every computer, so the core checks your result by lending the same sample to someone else. MetaPhlAn
-keeps its index in memory: only a computer with about 32 GB of memory and 40 GB of free disk is lent these samples. Off unless you turn it on
+keeps its index in memory: only a computer with about 24 GB of memory and 40 GB of free disk is lent these samples. Off unless you turn it on
 (``run --metagenome``); ``--metagenome-max-gb`` sets the largest sample you take. macOS and Linux (on Windows, use WSL).
 
 What leaves your computer: the profile, fastp's summary (reads in and kept, quality, duplication), the size, md5 and read count of each file
@@ -132,13 +132,14 @@ class _Hashing:
             pass
 
 
-def _fetch_tar(part, folder, guard, session, keep, limit):
+def _fetch_tar(part, folder, guard, session, keep, limit, mode="r|"):
     """Streams one tar of the database into ``folder`` (never written whole: the index tar is 23 GB), keeping only the members ``keep(name)``
-    names (written as ``<name>.part``), and checks the tar's md5 and SHA-256 against ``part``. Returns the names written."""
+    names (written as ``<name>.part``), and checks the tar's md5 and SHA-256 against ``part``. Returns the names written and the tar's
+    measured ``{"md5", "sha256", "bytes"}``."""
     written = []
     with _get(part["url"], guard, session, timeout=(20, 300)) as response:
         stream = _Hashing(response, limit)
-        with tarfile.open(fileobj=stream, mode="r|") as archive:
+        with tarfile.open(fileobj=stream, mode=mode) as archive:
             for member in archive:
                 name = os.path.basename(member.name)
                 if not member.isfile() or name != member.name.lstrip("./").split("/")[-1] or not keep(name):
@@ -152,7 +153,7 @@ def _fetch_tar(part, folder, guard, session, keep, limit):
         for name in written:
             os.remove(os.path.join(folder, name + ".part"))
         raise MetagenomeSetupFailed(f"{part['url'].rsplit('/', 1)[-1]} differs from the one the task names (checksum); nothing was used")
-    return written
+    return written, {"md5": stream.md5.hexdigest(), "sha256": stream.sha256.hexdigest(), "bytes": stream.size}
 
 
 def ensure_database(db, cache, guard, session, *, say=lambda text: None, sleep=time.sleep):
@@ -167,11 +168,12 @@ def ensure_database(db, cache, guard, session, *, say=lambda text: None, sleep=t
     os.makedirs(folder, exist_ok=True)
     parts = [("the markers", db, lambda n: n in {f"{key}.pkl", f"{key}_VSG.fna.bz2", f"{key}_VINFO.csv"}, {f"{key}.pkl", f"{key}_VSG.fna.bz2", f"{key}_VINFO.csv"}, MAX_DATABASE_BYTES),
              ("the bowtie2 index", index, lambda n: n.startswith(key + ".") and n.endswith(".bt2l"), None, MAX_INDEX_BYTES)]
+    measured = {}
     for label, part, keep, expected, limit in parts:
         say(f"downloading MetaPhlAn's {label} once ({int(part.get('bytes') or 0) / 1e9:.1f} GB, checked; kept for the next tasks)")
         for attempt in range(1, DB_TRIES + 1):
             try:
-                written = _fetch_tar(part, folder, guard, session, keep, limit)
+                written, measured[label] = _fetch_tar(part, folder, guard, session, keep, limit)
                 break
             except (requests.RequestException, OSError, tarfile.TarError, AmpliconFailed) as exc:
                 if attempt == DB_TRIES:
@@ -185,7 +187,7 @@ def ensure_database(db, cache, guard, session, *, say=lambda text: None, sleep=t
         shutil.copyfileobj(src, dst, CHUNK)                            # MetaPhlAn reads the viral sequences with --add_viruses
     os.remove(os.path.join(folder, f"{key}_VSG.fna.bz2"))
     with open(ready, "w") as fh:
-        json.dump({"database": key, "sha256": db["sha256"], "index_md5": index.get("md5"), "made": time.time()}, fh)
+        json.dump({"database": key, "markers": measured["the markers"], "index": measured["the bowtie2 index"], "made": time.time()}, fh)
     return folder
 
 
@@ -198,6 +200,41 @@ def fastp_summary(first, second):
            "duplication_rate": (first.get("duplication") or {}).get("rate"),
            "adapter_trimmed_reads": (first.get("adapter_cutting") or {}).get("adapter_trimmed_reads")}
     return {k: v for k, v in out.items() if v is not None}
+
+
+def reads_and_fastp(files, settings, env, tmp, guard, session, threads, *, subprocess_run=subprocess.run, sleep=time.sleep):
+    """Downloads the sample's reads into ``tmp`` (each file checked against the archive) and runs fastp twice as GeneLab's GL-DPPD-7107-B does
+    (adapters and quality, then poly-G tails). Returns ``(what was read of each file, fastp's two reports, the filtered files)``."""
+    bin_dir = os.path.join(env, "bin")
+    quality, length = str(int(settings.get("qualified_quality_phred") or 20)), str(int(settings.get("length_required") or 50))
+    raw, sent = [], []
+    for i, f in enumerate(files, 1):
+        path = os.path.join(tmp, f"R{i}.fastq.gz")
+        try:
+            sent.append(fetch_reads(f, path, guard, session, sleep=sleep))
+        except AmpliconFailed as exc:
+            raise MetagenomeFailed(str(exc)) from exc
+        raw.append(path)
+    paired = len(raw) == 2
+    reports = []
+    current = raw
+    for step, extra in ((1, ["--disable_trim_poly_g"]), (2, ["--trim_poly_g"])):
+        outs = [os.path.join(tmp, f"pass{step}_R{i}.fastq.gz") for i in range(1, len(raw) + 1)]
+        cmd = [os.path.join(bin_dir, "fastp"), "--in1", current[0], "--out1", outs[0]]
+        if paired:
+            cmd += ["--in2", current[1], "--out2", outs[1], "--detect_adapter_for_pe"]
+        report = os.path.join(tmp, f"pass{step}.json")
+        cmd += ["--qualified_quality_phred", quality, "--length_required", length, "--thread", str(min(threads, 16)), "--json", report,
+                "--html", os.path.join(tmp, f"pass{step}.html")] + extra
+        done = subprocess_run(cmd, capture_output=True, text=True, env=tool_env(env))
+        if done.returncode:
+            raise MetagenomeFailed(f"fastp failed: {(done.stderr or '').strip()[-300:]}")
+        with open(report) as fh:
+            reports.append(json.load(fh))
+        for old in current:
+            os.remove(old)
+        current = outs
+    return sent, reports, current
 
 
 def normalise(profile):
@@ -232,35 +269,8 @@ def run(task, *, cache, api=None, threads=None, max_gb=DEFAULT_MAX_GB, clock=tim
         raise MetagenomeSetupFailed(str(exc)) from exc
     folder = ensure_database(db, cache, guard, session, say=say, sleep=sleep)
     bin_dir = os.path.join(env, "bin")
-    quality, length = str(int(settings.get("qualified_quality_phred") or 20)), str(int(settings.get("length_required") or 50))
     with tempfile.TemporaryDirectory(dir=workdir, prefix="spacebio-metagenome-") as tmp:
-        raw, sent = [], []
-        for i, f in enumerate(files, 1):
-            path = os.path.join(tmp, f"R{i}.fastq.gz")
-            try:
-                sent.append(fetch_reads(f, path, guard, session, sleep=sleep))
-            except AmpliconFailed as exc:
-                raise MetagenomeFailed(str(exc)) from exc
-            raw.append(path)
-        paired = len(raw) == 2
-        reports = []
-        current = raw
-        for step, extra in ((1, ["--disable_trim_poly_g"]), (2, ["--trim_poly_g"])):      # GeneLab: adapters and quality, then poly-G tails
-            outs = [os.path.join(tmp, f"pass{step}_R{i}.fastq.gz") for i in range(1, len(raw) + 1)]
-            cmd = [os.path.join(bin_dir, "fastp"), "--in1", current[0], "--out1", outs[0]]
-            if paired:
-                cmd += ["--in2", current[1], "--out2", outs[1], "--detect_adapter_for_pe"]
-            report = os.path.join(tmp, f"pass{step}.json")
-            cmd += ["--qualified_quality_phred", quality, "--length_required", length, "--thread", str(min(threads, 16)), "--json", report,
-                    "--html", os.path.join(tmp, f"pass{step}.html")] + extra
-            done = subprocess_run(cmd, capture_output=True, text=True, env=tool_env(env))
-            if done.returncode:
-                raise MetagenomeFailed(f"fastp failed: {(done.stderr or '').strip()[-300:]}")
-            with open(report) as fh:
-                reports.append(json.load(fh))
-            for old in current:
-                os.remove(old)
-            current = outs
+        sent, reports, current = reads_and_fastp(files, settings, env, tmp, guard, session, threads, subprocess_run=subprocess_run, sleep=sleep)
         combined = os.path.join(tmp, "combined.fastq.gz")
         with open(combined, "wb") as out:                              # GeneLab gives MetaPhlAn both mates in one file
             for path in current:

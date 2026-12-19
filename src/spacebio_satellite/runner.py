@@ -18,8 +18,9 @@ from dataclasses import dataclass, field
 
 import requests
 
-from . import AMPLICON_KIND, CHAT_KIND, COLLECT_KIND, DE_KIND, FETCH_KIND, METAGENOME_KIND, NER_KIND, QUANT_KIND, TASK_KINDS, VECTOR_KIND
+from . import AMPLICON_KIND, CHAT_KIND, COLLECT_KIND, DE_KIND, FETCH_KIND, KRAKEN_KIND, METAGENOME_KIND, NER_KIND, QUANT_KIND, TASK_KINDS, VECTOR_KIND
 from . import amplicon as amplicon_work
+from . import kraken as kraken_work
 from . import metagenome as metagenome_work
 from . import fetch as fetch_work
 from . import de as de_work
@@ -78,7 +79,8 @@ class RunOptions:
     amplicon: bool = False                 # also make 16S/ITS tables with DADA2 (amplicon/1): off unless --amplicon (large downloads)
     amplicon_max_gb: float = amplicon_work.DEFAULT_MAX_GB    # the largest study target this computer takes
     metagenome: bool = False               # also profile shotgun samples with MetaPhlAn (metagenome/1): off unless --metagenome (24 GB of memory)
-    metagenome_max_gb: float = metagenome_work.DEFAULT_MAX_GB    # the largest sample this computer takes
+    kraken: bool = False                   # also profile shotgun samples with Kraken2 (kraken/1): off unless --kraken (12 GB of memory)
+    metagenome_max_gb: float = metagenome_work.DEFAULT_MAX_GB    # the largest sample this computer takes (metagenome/1 and kraken/1)
 
 
 @dataclass
@@ -236,12 +238,12 @@ class Runner:
                 self._nap(wait)
         self.last_claim = self.clock()
         try:
-            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + ((VECTOR_KIND,) if options.vectors and not options.chat_only else ()) + ((NER_KIND,) if options.entities and not options.chat_only else ()) + ((DE_KIND,) if options.expression and not options.chat_only else ()) + ((QUANT_KIND,) if options.raw_reads and not options.chat_only else ()) + ((AMPLICON_KIND,) if options.amplicon and not options.chat_only else ()) + ((METAGENOME_KIND,) if options.metagenome and not options.chat_only else ()) + ((FETCH_KIND, COLLECT_KIND) if options.fetch and not options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
+            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + ((VECTOR_KIND,) if options.vectors and not options.chat_only else ()) + ((NER_KIND,) if options.entities and not options.chat_only else ()) + ((DE_KIND,) if options.expression and not options.chat_only else ()) + ((QUANT_KIND,) if options.raw_reads and not options.chat_only else ()) + ((AMPLICON_KIND,) if options.amplicon and not options.chat_only else ()) + ((METAGENOME_KIND,) if options.metagenome and not options.chat_only else ()) + ((KRAKEN_KIND,) if options.kraken and not options.chat_only else ()) + ((FETCH_KIND, COLLECT_KIND) if options.fetch and not options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
             answer = self.api.claim(capabilities=kinds, focus=options.focus, focus_only=options.focus_only, skip_sources=self._active_skips(options),
                                     max_tasks=1, dry_run=options.dry_run, machine=options.machine,
                                     quant_max_run_gb=options.raw_reads_max_gb if options.raw_reads else None,
                                     amplicon_max_gb=options.amplicon_max_gb if options.amplicon else None,
-                                    metagenome_max_gb=options.metagenome_max_gb if options.metagenome else None)
+                                    metagenome_max_gb=options.metagenome_max_gb if options.metagenome or options.kraken else None)
         except RateLimited as exc:
             return {"tasks": [], "reason": "slow_down", "retry_after": exc.retry_after or 30}
         self.limits.update(answer.get("limits") or {})
@@ -292,7 +294,7 @@ class Runner:
         if task.get("kind") == AMPLICON_KIND and options.amplicon:
             stats.tasks -= 1
             return self._amplicon(task, options)
-        if task.get("kind") == METAGENOME_KIND and options.metagenome:
+        if (task.get("kind") == METAGENOME_KIND and options.metagenome) or (task.get("kind") == KRAKEN_KIND and options.kraken):
             stats.tasks -= 1
             return self._metagenome(task, options)
         if task.get("kind") not in TASK_KINDS:
@@ -570,24 +572,28 @@ class Runner:
         return None
 
     def _metagenome(self, task, options):
-        """One shotgun sample: its reads are downloaded to a temporary folder, fastp and MetaPhlAn run, the folder is deleted."""
+        """One shotgun sample: its reads are downloaded to a temporary folder, fastp and MetaPhlAn (metagenome/1) or Kraken2 (kraken/1) run,
+        the folder is deleted."""
         lid = task.get("id")
+        kraken = task.get("kind") == KRAKEN_KIND
+        work, word, flag, tool = (kraken_work, "kraken", "kraken", "Kraken2") if kraken else (metagenome_work, "metagenome", "metagenome", "MetaPhlAn")
         size = sum(int(f.get("bytes") or 0) for f in task.get("files") or []) / 1e9
         name = f"{task.get('accession', '?')} {task.get('sample', '?')}"
-        self.out.stamp(f"metagenome {lid} · {name} · {size:.2f} GB of reads")
+        self.out.stamp(f"{word} {lid} · {name} · {size:.2f} GB of reads")
         machine = options.machine or {}
         try:
-            body = metagenome_work.run(task, cache=os.path.join(options.data_dir or ".", "metagenome"), api=self.api, threads=machine.get("cpus"),
+            body = work.run(task, cache=os.path.join(options.data_dir or ".", word), api=self.api, threads=machine.get("cpus"),
                                        max_gb=options.metagenome_max_gb, clock=self.clock, say=lambda text: self.out.stamp(f"   {text}"))
         except (metagenome_work.MetagenomeRefused, metagenome_work.MetagenomeFailed) as exc:
-            self.out.warn(f"metagenome {lid}: {exc}")
-            self._metagenome_refused[name] = self._metagenome_refused.get(name, 0) + 1
-            if isinstance(exc, metagenome_work.MetagenomeSetupFailed) or (isinstance(exc, metagenome_work.MetagenomeRefused) and not metagenome_work.supported()):
-                options.metagenome = False                         # the toolbox or the database cannot be set up here: do not ask again in this run
-                self.out.warn("metagenome work is off for this run (the toolbox or MetaPhlAn's database could not be set up here)")
-            elif self._metagenome_refused[name] >= 2:              # the server lent the same sample again: do not loop on it
-                options.metagenome = False
-                self.out.warn(f"metagenome work is off for this run ({name} was offered again after it could not be done here)")
+            self.out.warn(f"{word} {lid}: {exc}")
+            key = (word, name)
+            self._metagenome_refused[key] = self._metagenome_refused.get(key, 0) + 1
+            if isinstance(exc, metagenome_work.MetagenomeSetupFailed) or (isinstance(exc, metagenome_work.MetagenomeRefused) and not work.supported()):
+                setattr(options, flag, False)                      # the toolbox or the database cannot be set up here: do not ask again in this run
+                self.out.warn(f"{word} work is off for this run (the toolbox or {tool}'s database could not be set up here)")
+            elif self._metagenome_refused[key] >= 2:               # the server lent the same sample again: do not loop on it
+                setattr(options, flag, False)
+                self.out.warn(f"{word} work is off for this run ({name} was offered again after it could not be done here)")
             try:
                 self.api.metagenome_release(lid)
             except (ApiError, NetworkError):
@@ -605,7 +611,7 @@ class Runner:
             return None
         self.stats.metagenome_profiles += 1
         status = "done" if (answer or {}).get("status") == "done" else "waiting for a second computer to agree"
-        self.out.stamp(f"metagenome {lid}: {metagenome_work.summary(body)} · {body['seconds']:.0f} s · {status}")
+        self.out.stamp(f"{word} {lid}: {work.summary(body)} · {body['seconds']:.0f} s · {status}")
         return None
 
     def _release(self, task, reason, detail, options):

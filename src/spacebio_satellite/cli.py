@@ -278,6 +278,9 @@ def cmd_run(args, out):
     options.metagenome_max_gb = args.metagenome_max_gb or metagenome_work.DEFAULT_MAX_GB
     if options.metagenome and not metagenome_work.supported():
         raise UsageError(f"--metagenome needs macOS or Linux (the toolbox has no build for {quant_work.platform_key()}; on Windows use WSL)")
+    options.kraken = bool(args.kraken) and not options.chat_only
+    if options.kraken and not metagenome_work.supported():
+        raise UsageError(f"--kraken needs macOS or Linux (the toolbox has no build for {quant_work.platform_key()}; on Windows use WSL)")
     machine_info.apply_threads(plan.threads)
     if not args.no_nice:
         machine_info.lower_priority()
@@ -533,8 +536,9 @@ def build_parser():
     p.add_argument("--no-expression", action="store_true", help="do not compute gene expression comparisons even when the [expression] extra is installed")
     p.add_argument("--raw-reads", action="store_true", help="also quantify raw sequencing reads with Salmon (studies that published only FASTQ files): large downloads, so off by default")
     p.add_argument("--amplicon", action="store_true", help="also make 16S/ITS microbiome tables with DADA2 (amplicon studies that published only their reads): large downloads, so off by default")
-    p.add_argument("--metagenome", action="store_true", help="also profile shotgun metagenomics samples with MetaPhlAn 4 (studies that published only their reads): needs about 24 GB of memory and 30 GB of disk, so off by default")
-    p.add_argument("--metagenome-max-gb", type=float, metavar="GB", help=f"the largest sample to download for --metagenome (default {metagenome_work.DEFAULT_MAX_GB:g} GB; deleted after each task)")
+    p.add_argument("--metagenome", action="store_true", help="also profile shotgun metagenomics samples with MetaPhlAn 4 (studies that published only their reads): needs about 24 GB of memory and 40 GB of disk, so off by default")
+    p.add_argument("--kraken", action="store_true", help="also profile shotgun metagenomics samples with Kraken2 (GeneLab's lighter method): needs about 12 GB of memory and 20 GB of disk, so off by default")
+    p.add_argument("--metagenome-max-gb", type=float, metavar="GB", help=f"the largest sample to download for --metagenome and --kraken (default {metagenome_work.DEFAULT_MAX_GB:g} GB; deleted after each task)")
     p.add_argument("--amplicon-max-gb", type=float, metavar="GB", help=f"the largest study to download for --amplicon (default {amplicon_work.DEFAULT_MAX_GB:g} GB; deleted after each task)")
     p.add_argument("--raw-reads-max-gb", type=float, metavar="GB", help=f"the largest run to download (default {quant_work.DEFAULT_MAX_GB:g} GB; the reads are streamed, not stored)")
     p.add_argument("--no-vectors", action="store_true", help="do not compute meaning-search vectors of papers even when the [vectors] extra is installed")
