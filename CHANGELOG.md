@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-20)
 
 Contract v1, additive kinds `quant/1`, `amplicon/1`, `metagenome/1`, `kraken/1`, `isolate/1` and `assemble/1`.
 
