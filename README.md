@@ -128,6 +128,8 @@ spacebio-satellite run --max-cpu 75% --max-ram 12G        # lend more of a big c
 | `--amplicon-max-gb GB` | The largest study to take (default 5). |
 | `--metagenome` | Also profile shotgun metagenomics samples with MetaPhlAn 4 (`metagenome/1`, see below). Needs about 24 GB of memory and 40 GB of disk; off by default. |
 | `--kraken` | Also profile shotgun metagenomics samples with Kraken2 (`kraken/1`, see below), GeneLab's lighter method. Needs about 12 GB of memory and 20 GB of disk; off by default. |
+| `--assemble` | Also assemble microbial isolates from their raw reads with fastp and SPAdes (`assemble/1`, see below). About 12 GB of memory, 25 GB of free disk, half an hour to two hours per task. |
+| `--isolates` | Also annotate assembled isolate genomes (microbes from the ISS and spacecraft clean rooms) with Bakta and AMRFinderPlus (`isolate/1`, see below). About 4 GB of memory and a 1.5 GB database kept on disk; macOS and Linux on x86. |
 | `--metagenome-max-gb GB` | The largest sample to take with `--metagenome` or `--kraken` (default 5). |
 
 ### Fitting the work to your computer
@@ -179,7 +181,11 @@ Some shotgun metagenomics studies of NASA OSDR published only their reads. With 
 
 MetaPhlAn keeps its index in memory: SpaceBio lends these samples only to a computer that allows about 24 GB of memory and 40 GB of free disk. MetaPhlAn gives the same profile on every computer, so SpaceBio checks a sample by lending it to someone else. macOS and Linux only (on Windows, use WSL).
 
-**Less memory?** With `run --kraken` the program offers `kraken/1` instead (or as well): the same samples, profiled with Kraken2 2.1.6 as step 19 of GeneLab's pipeline, with Kraken2's PlusPFP database capped at 8 GB (5.5 GB download, checked against the publisher's md5; 8.6 GB kept). It needs about 12 GB of memory and 20 GB of free disk. Only Kraken2's report (how many reads went to each taxon) and fastp's summary are sent. Kraken2 classifies fewer reads than with GeneLab's full 167 GB database, so its tables are kept apart from MetaPhlAn's.
+**Less memory?** With `run --kraken` the program offers `kraken/1` instead (or as well): the same samples, profiled with Kraken2 2.1.6 as step 19 of GeneLab's pipeline, with Kraken2's PlusPFP database capped at 8 GB (5.5 GB download, checked against the publisher's md5; 8.6 GB kept). It needs about 12 GB of memory and 20 GB of free disk. Only Kraken2's report (how many reads went to each taxon) and fastp's summary are sent. Kraken2 classifies fewer reads than with GeneLab's full 167 GB database, so its tables are kept apart from MetaPhlAn's. Some samples are metatranscriptomes (RNA reads, which show the active organisms): they are processed the same way, and the server keeps their tables apart.
+
+**Microbial genomes?** With `run --isolates` the program offers `isolate/1`: SpaceBio lends one assembled genome of a microbe isolated on the ISS or in a spacecraft clean room. The program measures it (contigs, N50, GC) and, for a bacterium, annotates it with Bakta 1.12.2 and screens it with AMRFinderPlus 4.2.22 for resistance, stress and virulence genes (fungi get the statistics only). Tasks last a few minutes and need about 4 GB of memory; the first one downloads the toolbox (350 MB) and the databases (1.5 GB), kept for the next. Only numbers and gene names leave your computer; the genome is deleted.
+
+**Only reads?** With `run --assemble` the program offers `assemble/1`: one isolate whose study published only reads. The program downloads a pair of FASTQ files (about 2 GB), trims them with fastp, assembles them with SPAdes 4.3.0 in `--isolate` mode and sends the assembly's statistics and a checksum of its contigs; the reads and the contigs are deleted.
 
 ### Scripts
 

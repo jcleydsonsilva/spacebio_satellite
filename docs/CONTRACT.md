@@ -464,6 +464,72 @@ has one job per profiler (MetaPhlAn and Kraken2); each makes its own table. A `c
 * **Table.** When every sample of a study is done, the core builds GeneLab's species table (`merge_kraken_reports`: each species' clade
   reads, and the unclassified reads): target `kraken2`, unit `TAX`, read counts.
 
+### 11p. Metatranscriptomes: the same tasks, their own tables
+
+OSDR also holds the RNA reads of microbial communities (measurement type "metatranscriptome sequencing assay": OSD-572, OSD-573, OSD-574
+and OSD-701 today), which NASA GeneLab published without a processed table. Profiling RNA reads takes the same steps as DNA reads, so their
+samples are lent as ordinary `kraken/1` tasks: the same fields, tools, checks and digests, and nothing new for a satellite (a task does
+not say whether its reads are DNA or RNA). They are not lent as `metagenome/1`: RNA reads are mostly ribosomal and few hit MetaPhlAn's
+protein-coding markers (measured: 2 species and 92% unclassified, against 1,616 species with Kraken2). The server keeps them apart: a study's RNA samples make their own tables
+(`…_SpaceBio-metatranscriptomics_…`), which show which organisms were active (ribosomal RNA included) rather than which were present, and
+are never mixed with a DNA table. OSD-307 is not taken: its lanes were merged into single files and its authors published their own
+Kraken reports.
+
+### 11q. `isolate/1`: what is in an assembled isolate genome (Bakta and AMRFinderPlus), additive
+
+Microbes isolated on the International Space Station and in spacecraft clean rooms: 24 genome-sequencing studies of NASA OSDR published the
+assembled contigs of each isolate (a FASTA of a few MB) but nothing about what the genomes hold. A task is one such assembly. It uses the same
+machinery as §11n/§11o (job, lending, two computers that must agree, endpoints `metagenome/<id>/result` and `metagenome/<id>/release`), with
+`profiler: isolate` and `assay: genomics`. A `claim` with `"isolate/1"` in `capabilities` may get:
+
+```json
+{"id": 41, "kind": "isolate/1", "workflow": "isolate/1", "tools": {"bakta": "1.12.2", "amrfinderplus": "4.2.22"}, "group": "bacteria",
+ "toolbox": {"name": "isolate-1", "lists": {"<platform>": "<sha256>"}, "micromamba": {...}},
+ "accession": "OSD-302", "sample": "JC-0032", "files": [{"name": "GLDS-302_wgs_JC-0032.fasta.gz", "url": "...", "bytes": 1520039, "md5": "..."}],
+ "database": {"key": "bakta-db-light-6.0+amrfinderplus-2026-10-29.1",
+              "bakta": {"url": "https://zenodo.org/records/14916843/files/db-light.tar.xz", "md5": "4a6e059d...", "bytes": 1344199496},
+              "amrfinder": {"version": "2026-10-29.1", "url": ".../database/4.2/2026-10-29.1/", "files": {"AMR.LIB": {"sha256": "...", "bytes": 0}}}},
+ "settings": {"amrfinder_plus": true}, "allowed_hosts": [...], "max_download_bytes": 150000000, "result_path": "...", "release_path": "..."}
+```
+
+* **Groups.** `bacteria`: statistics, Bakta and AMRFinderPlus. `fungi` (Bakta annotates bacteria; about a third of the isolates are fungi): statistics
+  only; `toolbox`, `database` and `tools` are empty and a fungal result carries no annotation.
+* **Platforms.** macOS (Apple silicon, Intel) and Linux on x86 only (Bakta needs BLAST 2.17, which has no Linux ARM build). Fungi run anywhere.
+* **Databases.** Bakta's light database (1.3 GB tar, md5 pinned; the tar's own, outdated AMRFinderPlus folder is not used) and AMRFinderPlus's
+  database 2026-10-29.1 as 43 files each pinned by SHA-256, indexed with `amrfinder_index` and linked as `latest`. Both are kept after the first task.
+* **Run.** Measure the FASTA (contigs, bases, largest, N50, L50, N, GC over A/C/G/T); `bakta --db <folder> --threads N --skip-plot --force`;
+  `amrfinder -n <fasta> -d <folder>/amrfinderplus-db/latest --plus --threads N`. Both give identical output on any computer and any thread count.
+* **Requirements.** `{"cpus": 2, "ram_gb": 4, "disk_free_gb": 8}`. Measured: 2 to 4 minutes for a 5 Mb genome, 3 GB at most.
+* **Result** (`POST …/result`): `{"workflow", "tools", "group", "database" ("" for fungi), "files": [{"name", "bytes", "md5", "sha256"}],
+  "assembly": {"contigs", "bases", "largest", "n50", "l50", "n_bases", "gc"}, "annotation": {"cds", "trna", "tmrna", "rrna", "ncrna", "ncrna_region",
+  "crispr", "sorf", "gap", "pseudogene", "hypothetical", "orit", "oric", "oriv"} (null for fungi), "amr": [{"contig", "start", "stop", "strand",
+  "symbol", "name", "type", "subtype", "klass", "subclass", "method", "coverage", "identity"}] (null for fungi), "versions", "seconds", "cpu_seconds"}`.
+  The core checks every number for consistency, the SHA-256 and size of the file read, and compares the canonical text of two computers.
+* **Storage.** An accepted result becomes one `IsolateGenome` row, listed at `/microbiome/isolates/` (MultiOmics access).
+
+### 11r. `assemble/1`: contigs of an isolate studied only as raw reads (fastp and SPAdes), additive
+
+A few genome-sequencing studies of NASA OSDR published only the reads of their isolates (OSD-233: twelve *Aspergillus nidulans* samples, 28 GB; Nanopore
+studies are not taken). One task is one sample: a pair of FASTQ files of about 2 GB. Same machinery as §11n to §11q (`profiler: assemble`,
+`assay: genomics`). A `claim` with `"assemble/1"` in `capabilities` may get:
+
+```json
+{"id": 52, "kind": "assemble/1", "workflow": "assemble/1", "tools": {"spades": "4.3.0", "fastp": "1.4.0"}, "database": null,
+ "toolbox": {"name": "assemble-1", "lists": {"<platform>": "<sha256>"}, "micromamba": {...}},
+ "accession": "OSD-233", "sample": "SRR7724118", "layout": "PAIRED", "files": [{"name": "GLDS-233_wgs_SRR7724118_1.fastq.gz", "url": "...", "bytes": 981331829, "md5": "", "reads": 0}, {...}],
+ "settings": {"qualified_quality_phred": 20, "length_required": 50, "paired": true, "spades_mode": "isolate"},
+ "allowed_hosts": [...], "max_download_bytes": 12000000000, "result_path": "...", "release_path": "..."}
+```
+
+* **Run.** fastp twice as in §11n (the archive lists no md5 or read count for these files: the size is checked, and the two files must hold the same number of
+  reads), then `spades.py --isolate -1 R1 -2 R2 -o out -t N -m 12`. Measured on 110x of a 30 Mb fungus: 29 minutes with 8 threads, 8 GB at the peak; the
+  contigs were identical with 8 and 2 threads.
+* **Requirements.** `{"cpus": 4, "ram_gb": 12, "disk_free_gb": 25}`; the lease lasts 240 minutes. All four platforms have the toolbox.
+* **Result** (`POST …/result`): `{"workflow", "tools", "database": "", "files": [{"name", "bytes", "md5", "reads"}], "fastp": {"reads_in", "reads_out", ...},
+  "assembly": {"contigs", "bases", "largest", "n50", "l50", "n_bases", "gc"}, "contigs_sha256": "<SHA-256 of contigs.fasta>", "versions", "seconds", "cpu_seconds"}`.
+  The contigs stay on the volunteer's computer and are deleted. Two computers must agree on the SHA-256, the statistics and the reads fastp kept.
+* **Storage.** An accepted sample becomes an `IsolateGenome` (statistics only), listed with the others at `/microbiome/isolates/`.
+
 ### Invitations and the administrator's approval of a login (website only, not part of the API)
 
 * **Invitations.** An administrator adds a member by e-mail: the core makes a **one-time link** `/satellite/invite/<token>/` (`sbi_` + 43 characters; only a SHA-256 is stored; shown once, valid `SATELLITE_INVITE_DAYS` = 14 days by default, replaceable). The person signs in, reads the terms of section 9 and accepts. Accepting records **their own** consent (`satellite_consent_version`) and **pre-approves** their computers (`ContributorProfile.satellite_preapproved_at`): a device minted for a pre-approved member is approved at once even when `require_approval` is on. The account that accepts must carry the invited address (its own, or one the sign-in provider verified); every other failure (unknown, expired, used, cancelled, wrong account) is the same plain page, and the address is only shown masked (`b**@example.com`). One live invitation per address; guessing links is throttled (30 wrong tokens per address per hour). The page sets `Referrer-Policy: same-origin`: `no-referrer` would make browsers send `Origin: null` and Django would refuse the form.

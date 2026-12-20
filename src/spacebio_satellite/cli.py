@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from . import COLLECT_KIND, DE_KIND, FETCH_KIND, NER_KIND, RECORD_SCHEMAS, TASK_KINDS, VECTOR_KIND, __version__, auth
 from . import de as de_work
 from . import amplicon as amplicon_work
+from . import assemble as assemble_work
+from . import isolate as isolate_work
 from . import metagenome as metagenome_work
 from . import quant as quant_work
 from . import ner as ner_work
@@ -281,6 +283,12 @@ def cmd_run(args, out):
     options.kraken = bool(args.kraken) and not options.chat_only
     if options.kraken and not metagenome_work.supported():
         raise UsageError(f"--kraken needs macOS or Linux (the toolbox has no build for {quant_work.platform_key()}; on Windows use WSL)")
+    options.assemble = bool(args.assemble) and not options.chat_only
+    if options.assemble and not assemble_work.supported():
+        raise UsageError(f"--assemble needs macOS or Linux (the toolbox has no build for {quant_work.platform_key()}; on Windows use WSL)")
+    options.isolates = bool(args.isolates) and not options.chat_only
+    if options.isolates and not isolate_work.supported():
+        raise UsageError(f"--isolates needs macOS or Linux on x86 (Bakta has no build for {quant_work.platform_key()}; on Windows use WSL)")
     machine_info.apply_threads(plan.threads)
     if not args.no_nice:
         machine_info.lower_priority()
@@ -538,6 +546,8 @@ def build_parser():
     p.add_argument("--amplicon", action="store_true", help="also make 16S/ITS microbiome tables with DADA2 (amplicon studies that published only their reads): large downloads, so off by default")
     p.add_argument("--metagenome", action="store_true", help="also profile shotgun metagenomics samples with MetaPhlAn 4 (studies that published only their reads): needs about 24 GB of memory and 40 GB of disk, so off by default")
     p.add_argument("--kraken", action="store_true", help="also profile shotgun metagenomics samples with Kraken2 (GeneLab's lighter method): needs about 12 GB of memory and 20 GB of disk, so off by default")
+    p.add_argument("--assemble", action="store_true", help="also assemble microbial isolates from their raw reads with fastp and SPAdes (about 2 GB of reads per task, 12 GB of memory, 25 GB of disk, half an hour to two hours of work), so off by default")
+    p.add_argument("--isolates", action="store_true", help="also annotate assembled isolate genomes (microbes from the ISS and spacecraft clean rooms) with Bakta and screen them for resistance genes with AMRFinderPlus: about 4 GB of memory, a 1.5 GB database kept on disk, tasks of a few minutes, so off by default")
     p.add_argument("--metagenome-max-gb", type=float, metavar="GB", help=f"the largest sample to download for --metagenome and --kraken (default {metagenome_work.DEFAULT_MAX_GB:g} GB; deleted after each task)")
     p.add_argument("--amplicon-max-gb", type=float, metavar="GB", help=f"the largest study to download for --amplicon (default {amplicon_work.DEFAULT_MAX_GB:g} GB; deleted after each task)")
     p.add_argument("--raw-reads-max-gb", type=float, metavar="GB", help=f"the largest run to download (default {quant_work.DEFAULT_MAX_GB:g} GB; the reads are streamed, not stored)")
