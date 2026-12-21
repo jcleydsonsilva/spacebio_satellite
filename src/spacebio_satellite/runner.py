@@ -18,9 +18,10 @@ from dataclasses import dataclass, field
 
 import requests
 
-from . import AMPLICON_KIND, CHAT_KIND, COLLECT_KIND, DE_KIND, FETCH_KIND, ASSEMBLE_KIND, ISOLATE_KIND, KRAKEN_KIND, METAGENOME_KIND, NER_KIND, QUANT_KIND, TASK_KINDS, VECTOR_KIND
+from . import AMPLICON_KIND, CHAT_KIND, CHIPSEQ_KIND, COLLECT_KIND, DE_KIND, FETCH_KIND, ASSEMBLE_KIND, ISOLATE_KIND, KRAKEN_KIND, METAGENOME_KIND, NER_KIND, QUANT_KIND, TASK_KINDS, VECTOR_KIND
 from . import amplicon as amplicon_work
 from . import assemble as assemble_work
+from . import chipseq as chipseq_work
 from . import isolate as isolate_work
 from . import kraken as kraken_work
 from . import metagenome as metagenome_work
@@ -82,6 +83,7 @@ class RunOptions:
     amplicon_max_gb: float = amplicon_work.DEFAULT_MAX_GB    # the largest study target this computer takes
     metagenome: bool = False               # also profile shotgun samples with MetaPhlAn (metagenome/1): off unless --metagenome (24 GB of memory)
     assemble: bool = False                 # also assemble isolates from raw reads (assemble/1: fastp and SPAdes, 12 GB of memory): off unless --assemble
+    chipseq: bool = False                  # also align ChIP-seq, CUT&RUN and CUT&Tag reads (chipseq/1: fastp and bowtie2, 8 GB of memory): off unless --chipseq
     isolates: bool = False                 # also annotate assembled isolate genomes (isolate/1: Bakta and AMRFinderPlus, 4 GB of memory): off unless --isolates
     kraken: bool = False                   # also profile shotgun samples with Kraken2 (kraken/1): off unless --kraken (12 GB of memory)
     metagenome_max_gb: float = metagenome_work.DEFAULT_MAX_GB    # the largest sample this computer takes (metagenome/1 and kraken/1)
@@ -242,12 +244,12 @@ class Runner:
                 self._nap(wait)
         self.last_claim = self.clock()
         try:
-            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + ((VECTOR_KIND,) if options.vectors and not options.chat_only else ()) + ((NER_KIND,) if options.entities and not options.chat_only else ()) + ((DE_KIND,) if options.expression and not options.chat_only else ()) + ((QUANT_KIND,) if options.raw_reads and not options.chat_only else ()) + ((AMPLICON_KIND,) if options.amplicon and not options.chat_only else ()) + ((METAGENOME_KIND,) if options.metagenome and not options.chat_only else ()) + ((KRAKEN_KIND,) if options.kraken and not options.chat_only else ()) + ((ISOLATE_KIND,) if options.isolates and not options.chat_only else ()) + ((ASSEMBLE_KIND,) if options.assemble and not options.chat_only else ()) + ((FETCH_KIND, COLLECT_KIND) if options.fetch and not options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
+            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + ((VECTOR_KIND,) if options.vectors and not options.chat_only else ()) + ((NER_KIND,) if options.entities and not options.chat_only else ()) + ((DE_KIND,) if options.expression and not options.chat_only else ()) + ((QUANT_KIND,) if options.raw_reads and not options.chat_only else ()) + ((AMPLICON_KIND,) if options.amplicon and not options.chat_only else ()) + ((METAGENOME_KIND,) if options.metagenome and not options.chat_only else ()) + ((KRAKEN_KIND,) if options.kraken and not options.chat_only else ()) + ((ISOLATE_KIND,) if options.isolates and not options.chat_only else ()) + ((ASSEMBLE_KIND,) if options.assemble and not options.chat_only else ()) + ((CHIPSEQ_KIND,) if options.chipseq and not options.chat_only else ()) + ((FETCH_KIND, COLLECT_KIND) if options.fetch and not options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
             answer = self.api.claim(capabilities=kinds, focus=options.focus, focus_only=options.focus_only, skip_sources=self._active_skips(options),
                                     max_tasks=1, dry_run=options.dry_run, machine=options.machine,
                                     quant_max_run_gb=options.raw_reads_max_gb if options.raw_reads else None,
                                     amplicon_max_gb=options.amplicon_max_gb if options.amplicon else None,
-                                    metagenome_max_gb=options.metagenome_max_gb if options.metagenome or options.kraken or options.assemble else None)
+                                    metagenome_max_gb=options.metagenome_max_gb if options.metagenome or options.kraken or options.assemble or options.chipseq else None)
         except RateLimited as exc:
             return {"tasks": [], "reason": "slow_down", "retry_after": exc.retry_after or 30}
         self.limits.update(answer.get("limits") or {})
@@ -298,7 +300,7 @@ class Runner:
         if task.get("kind") == AMPLICON_KIND and options.amplicon:
             stats.tasks -= 1
             return self._amplicon(task, options)
-        if (task.get("kind") == METAGENOME_KIND and options.metagenome) or (task.get("kind") == KRAKEN_KIND and options.kraken) or (task.get("kind") == ISOLATE_KIND and options.isolates) or (task.get("kind") == ASSEMBLE_KIND and options.assemble):
+        if (task.get("kind") == METAGENOME_KIND and options.metagenome) or (task.get("kind") == KRAKEN_KIND and options.kraken) or (task.get("kind") == ISOLATE_KIND and options.isolates) or (task.get("kind") == ASSEMBLE_KIND and options.assemble) or (task.get("kind") == CHIPSEQ_KIND and options.chipseq):
             stats.tasks -= 1
             return self._metagenome(task, options)
         if task.get("kind") not in TASK_KINDS:
@@ -577,11 +579,13 @@ class Runner:
 
     def _metagenome(self, task, options):
         """One shotgun sample: its reads are downloaded to a temporary folder, fastp and MetaPhlAn (metagenome/1) or Kraken2 (kraken/1) run,
-        the folder is deleted. Also one assembled isolate genome (isolate/1: Bakta and AMRFinderPlus), the same way."""
+        the folder is deleted. Also one assembled isolate genome (isolate/1: Bakta and AMRFinderPlus), one isolate's reads (assemble/1)
+        and one run of a ChIP-seq study (chipseq/1: fastp and bowtie2), the same way."""
         lid = task.get("id")
         kind = task.get("kind")
         work, word, flag, tool = {KRAKEN_KIND: (kraken_work, "kraken", "kraken", "Kraken2"), ISOLATE_KIND: (isolate_work, "isolate", "isolates", "Bakta"),
-                                                   ASSEMBLE_KIND: (assemble_work, "assemble", "assemble", "SPAdes")}.get(
+                                                   ASSEMBLE_KIND: (assemble_work, "assemble", "assemble", "SPAdes"),
+                                                   CHIPSEQ_KIND: (chipseq_work, "chipseq", "chipseq", "bowtie2")}.get(
             kind, (metagenome_work, "metagenome", "metagenome", "MetaPhlAn"))
         size = sum(int(f.get("bytes") or 0) for f in task.get("files") or []) / 1e9
         name = f"{task.get('accession', '?')} {task.get('sample', '?')}"
@@ -608,7 +612,7 @@ class Runner:
         try:
             answer = self.api.metagenome_result(lid, body)
         except (ApiError, NetworkError) as exc:
-            self.out.warn(f"could not send the profile of {name} ({exc}); the sample goes back to the queue")
+            self.out.warn(f"could not send the result of {name} ({exc}); the sample goes back to the queue")
             if isinstance(exc, ApiError) and getattr(exc, "status", None) == 422:
                 try:
                     self.api.metagenome_release(lid)

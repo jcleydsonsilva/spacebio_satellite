@@ -201,7 +201,7 @@ class ApiClient:
         return self._request("POST", f"amplicon/{int(lease_id)}/release", body={}, idempotent=True)
 
     def metagenome_result(self, lease_id, body):
-        return self._request("POST", f"metagenome/{int(lease_id)}/result", body=body, idempotent=True, timeout=300)
+        return self._request("POST", f"metagenome/{int(lease_id)}/result", body=body, idempotent=True, timeout=900)
 
     def metagenome_release(self, lease_id):
         return self._request("POST", f"metagenome/{int(lease_id)}/release", body={}, idempotent=True)

@@ -129,6 +129,7 @@ spacebio-satellite run --max-cpu 75% --max-ram 12G        # lend more of a big c
 | `--metagenome` | Also profile shotgun metagenomics samples with MetaPhlAn 4 (`metagenome/1`, see below). Needs about 24 GB of memory and 40 GB of disk; off by default. |
 | `--kraken` | Also profile shotgun metagenomics samples with Kraken2 (`kraken/1`, see below), GeneLab's lighter method. Needs about 12 GB of memory and 20 GB of disk; off by default. |
 | `--assemble` | Also assemble microbial isolates from their raw reads with fastp and SPAdes (`assemble/1`, see below). About 12 GB of memory, 25 GB of free disk, half an hour to two hours per task. |
+| `--chipseq` | Also align ChIP-seq, CUT&RUN and CUT&Tag reads with fastp and bowtie2 (`chipseq/1`, see below). About 8 GB of memory and 15 GB of free disk; the genome's index (0.2 to 4 GB) is kept. |
 | `--isolates` | Also annotate assembled isolate genomes (microbes from the ISS and spacecraft clean rooms) with Bakta and AMRFinderPlus (`isolate/1`, see below). About 4 GB of memory and a 1.5 GB database kept on disk; macOS and Linux on x86. |
 | `--metagenome-max-gb GB` | The largest sample to take with `--metagenome` or `--kraken` (default 5). |
 
@@ -186,6 +187,8 @@ MetaPhlAn keeps its index in memory: SpaceBio lends these samples only to a comp
 **Microbial genomes?** With `run --isolates` the program offers `isolate/1`: SpaceBio lends one assembled genome of a microbe isolated on the ISS or in a spacecraft clean room. The program measures it (contigs, N50, GC) and, for a bacterium, annotates it with Bakta 1.12.2 and screens it with AMRFinderPlus 4.2.22 for resistance, stress and virulence genes (fungi get the statistics only). Tasks last a few minutes and need about 4 GB of memory; the first one downloads the toolbox (350 MB) and the databases (1.5 GB), kept for the next. Only numbers and gene names leave your computer; the genome is deleted.
 
 **Only reads?** With `run --assemble` the program offers `assemble/1`: one isolate whose study published only reads. The program downloads a pair of FASTQ files (about 2 GB), trims them with fastp, assembles them with SPAdes 4.3.0 in `--isolate` mode and sends the assembly's statistics and a checksum of its contigs; the reads and the contigs are deleted.
+
+**Where proteins sit on the genome?** With `run --chipseq` the program offers `chipseq/1`: one sequencing run of a ChIP-seq, CUT&RUN or CUT&Tag study that published only its reads. The program downloads the organism's genome from Ensembl once (checked by SHA-256) and builds bowtie2's index of it (two minutes for Arabidopsis, about half an hour for human or mouse; kept), downloads the reads, trims them with fastp 1.4.0, aligns them with bowtie2 2.5.5 and sends the positions of the fragments that map once (a few MB to some tens of MB) with the counts of every step. No sequence leaves your computer; the reads and the alignments are deleted. SpaceBio finds the peaks, because that needs every sample of the study and its controls.
 
 ### Scripts
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Contract v1, additive kind `chipseq/1`.
+
+* **ChIP-seq, CUT&RUN and CUT&Tag.** A few space-biology studies asked where a protein or a histone mark sits on the genome and published only their reads. With `run --chipseq` the program offers `chipseq/1`: SpaceBio lends one sequencing run, the program installs the `chipseq-1` toolbox once (bowtie2 2.5.5, fastp 1.4.0, numpy; about 50 to 110 MB), builds the index of the Ensembl genome the task names once, trims and aligns the reads and sends where the fragments that map once lie, one per position, with the counts of every step. No sequence is sent, and the reads and alignments are deleted. The result does not depend on the number of cores, so SpaceBio checks it with a second computer.
+
 ## 0.6.0 (2026-12-20)
 
 Contract v1, additive kinds `quant/1`, `amplicon/1`, `metagenome/1`, `kraken/1`, `isolate/1` and `assemble/1`.

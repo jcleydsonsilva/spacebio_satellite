@@ -17,6 +17,7 @@ DE_KIND = "de/1"                   # gene expression comparisons of a study (nee
 METAGENOME_KIND = "metagenome/1"   # MetaPhlAn profile of one shotgun sample of a study that published only its reads (``run --metagenome``: 24 GB of memory)
 ISOLATE_KIND = "isolate/1"         # Bakta annotation and AMRFinderPlus resistance genes of one assembled isolate genome (``run --isolates``: 4 GB of memory)
 ASSEMBLE_KIND = "assemble/1"       # contigs of an isolate studied only as raw reads (fastp and SPAdes --isolate; ``run --assemble``: 12 GB of memory, hours of work)
+CHIPSEQ_KIND = "chipseq/1"         # where the fragments of one ChIP-seq, CUT&RUN or CUT&Tag run lie on the genome (fastp and bowtie2; ``run --chipseq``: 8 GB of memory)
 KRAKEN_KIND = "kraken/1"           # Kraken2 report of the same samples, for computers with less memory (``run --kraken``: 12 GB of memory)
 AMPLICON_KIND = "amplicon/1"       # 16S/ITS tables of a study that published only its reads (DADA2 + IDTAXA; ``run --amplicon`` turns it on: large downloads)
 QUANT_KIND = "quant/1"             # gene counts of one run of a study that published only its reads (Salmon; ``run --raw-reads`` turns it on: large downloads)

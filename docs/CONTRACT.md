@@ -530,6 +530,34 @@ studies are not taken). One task is one sample: a pair of FASTQ files of about 2
   The contigs stay on the volunteer's computer and are deleted. Two computers must agree on the SHA-256, the statistics and the reads fastp kept.
 * **Storage.** An accepted sample becomes an `IsolateGenome` (statistics only), listed with the others at `/microbiome/isolates/`.
 
+### 11s. `chipseq/1`: where the fragments of a ChIP-seq run lie (fastp and bowtie2), additive
+
+ChIP-seq, CUT&RUN and CUT&Tag studies of NASA OSDR and NCBI GEO that published only their reads. One task is one sequencing run of one sample (an
+immunoprecipitation or its control). Same machinery as §11n to §11r (`profiler: chipseq`, `assay: chipseq`). A `claim` with `"chipseq/1"` in
+`capabilities` (and optionally `metagenome_max_gb`) may get:
+
+```json
+{"id": 61, "kind": "chipseq/1", "workflow": "chipseq/1", "tools": {"bowtie2": "2.5.5", "fastp": "1.4.0"}, "database": "arabidopsis-ensp60",
+ "toolbox": {"name": "chipseq-1", "lists": {"<platform>": "<sha256>"}, "micromamba": {...}},
+ "genome": {"key": "arabidopsis-ensp60", "release": "Ensembl Plants 60, TAIR10", "url": "...fa.gz", "sha256": "...", "bytes": 36462703,
+            "chromosomes": [["1", 30427671], ...], "organelles": ["Mt", "Pt"]},
+ "accession": "OSD-496", "sample": "SRR6919522", "layout": "SINGLE", "files": [{"name": "SRR6919522.fastq.gz", "url": "...", "bytes": 1, "md5": "...", "reads": 1}],
+ "settings": {"mapq": 30, "max_tags": 25000000, "length_required": 25},
+ "allowed_hosts": [...], "max_download_bytes": 10000000000, "result_path": "...", "release_path": "..."}
+```
+
+* **Run.** `fastp --length_required 25` (paired: `--detect_adapter_for_pe`), then `bowtie2 --very-sensitive --seed 0 --no-unal` (paired: `-X 1000 --no-mixed
+  --no-discordant --dovetail`) piped into `workflows/chipseq_tags.py`: reads with a mapping quality of at least `mapq`, on the chromosomes listed, one per position (single:
+  the 5' end on its strand; paired: start and length). More than `max_tags` are thinned by a fixed rule. The index is built once from the genome's FASTA and kept.
+* **Requirements.** `{"cpus": 2, "ram_gb": 8, "disk_free_gb": 15}`; the lease lasts 90 minutes plus one per 40 MB of reads. All four platforms have the toolbox.
+* **Result** (`POST …/result`, up to 130 MB decompressed): `{"workflow", "tools", "database": "<genome key>", "files": [{"name", "bytes", "md5", "reads"}], "fastp": {"reads_in",
+  "reads_out", ...}, "alignment": {"mapped", "organelle", "other_sequences", "low_mapq", "usable", "distinct", "once", "twice", "kept", "read_length"},
+  "tags": "<base64 of the zlib-compressed SBT1 bytes>", "tags_sha256": "<SHA-256 of the SBT1 bytes>", "versions", "seconds", "cpu_seconds"}`.
+* **SBT1.** The line `SBT1`, one line of JSON (`{"chromosomes": [[name, length, n, m], ...], "layout", "read_length"}`: `n` plus- and `m` minus-strand positions, or `n` fragments and 0),
+  then the sorted positions as differences (unsigned 32 bits, all lowest bytes first, then the next ones) and, for paired reads, the lengths (16 bits, the same way).
+* **Checks.** The core reads every position (inside its chromosome, in order, as many as counted). Two computers must agree on the SHA-256, the counts and the reads fastp kept.
+* **Storage.** The positions go to the run's sample; when every sample of the study is there the core analyses it and shows it at `/chipseq/`.
+
 ### Invitations and the administrator's approval of a login (website only, not part of the API)
 
 * **Invitations.** An administrator adds a member by e-mail: the core makes a **one-time link** `/satellite/invite/<token>/` (`sbi_` + 43 characters; only a SHA-256 is stored; shown once, valid `SATELLITE_INVITE_DAYS` = 14 days by default, replaceable). The person signs in, reads the terms of section 9 and accepts. Accepting records **their own** consent (`satellite_consent_version`) and **pre-approves** their computers (`ContributorProfile.satellite_preapproved_at`): a device minted for a pre-approved member is approved at once even when `require_approval` is on. The account that accepts must carry the invited address (its own, or one the sign-in provider verified); every other failure (unknown, expired, used, cancelled, wrong account) is the same plain page, and the address is only shown masked (`b**@example.com`). One live invitation per address; guessing links is throttled (30 wrong tokens per address per hour). The page sets `Referrer-Policy: same-origin`: `no-referrer` would make browsers send `Origin: null` and Django would refuse the form.
