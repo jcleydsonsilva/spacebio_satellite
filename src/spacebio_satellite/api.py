@@ -118,7 +118,7 @@ class ApiClient:
         return self._request("GET", "contributions", params=params)
 
     def claim(self, *, capabilities, focus=None, focus_only=False, skip_sources=(), max_tasks=1, dry_run=False, machine=None, quant_max_run_gb=None,
-              amplicon_max_gb=None, metagenome_max_gb=None):
+              amplicon_max_gb=None, metagenome_max_gb=None, proteome_max_gb=None, metabolome_max_gb=None, singlecell_max_gb=None):
         body = {"capabilities": list(capabilities), "focus_only": bool(focus_only), "skip_sources": list(skip_sources), "max_tasks": int(max_tasks), "dry_run": bool(dry_run)}
         if quant_max_run_gb:
             body["quant_max_run_gb"] = float(quant_max_run_gb)
@@ -126,6 +126,12 @@ class ApiClient:
             body["amplicon_max_gb"] = float(amplicon_max_gb)
         if metagenome_max_gb:
             body["metagenome_max_gb"] = float(metagenome_max_gb)
+        if proteome_max_gb:
+            body["proteome_max_gb"] = float(proteome_max_gb)
+        if metabolome_max_gb:
+            body["metabolome_max_gb"] = float(metabolome_max_gb)
+        if singlecell_max_gb:
+            body["singlecell_max_gb"] = float(singlecell_max_gb)
         if machine:
             body["machine"] = dict(machine)
         if focus is not None:
@@ -175,9 +181,16 @@ class ApiClient:
 
     def toolbox_list(self, name, platform):
         """The exact bytes of a toolbox's package list for one platform (the task names their SHA-256)."""
+        return self._file(f"toolboxes/{name}/{platform}", "toolbox list")
+
+    def proteome(self, key):
+        """The proteins a proteome/1 task searches for (FASTA, gzip; the task names the SHA-256 of the unpacked bytes)."""
+        return self._file(f"proteomes/{key}", "proteome")
+
+    def _file(self, path, what):
         if not self.token:
             raise NotLoggedIn("You are not logged in.")
-        url = f"{self.server}{PREFIX}toolboxes/{name}/{platform}"
+        url = f"{self.server}{PREFIX}{path}"
         headers = {**self.headers, "Authorization": f"Bearer {self.token}"}
         try:
             response = self.session.request("GET", url, headers=headers, timeout=self.timeout, allow_redirects=False)
@@ -185,7 +198,7 @@ class ApiClient:
             raise NetworkError(f"Could not reach {self.server}: {type(exc).__name__}") from exc
         if response.status_code != 200:
             self._finish(response)                                       # raises the documented error
-            raise ApiError("bad_response", f"Unexpected HTTP {response.status_code} for the toolbox list.", status=response.status_code)
+            raise ApiError("bad_response", f"Unexpected HTTP {response.status_code} for the {what}.", status=response.status_code)
         return response.content
 
     def quant_result(self, lease_id, body):

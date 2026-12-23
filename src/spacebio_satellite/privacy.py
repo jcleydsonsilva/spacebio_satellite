@@ -21,7 +21,7 @@ SENT = [
     ("for slow requests to a rate-limited public API (0.5.0 and later; --no-fetch turns it off): the public answers this computer fetched from "
      "the hosts written into this program (Launch Library 2, for astronauts' flights), how long it took and the processor time used"),
     ("for the requests of SpaceBio's weekly collections (0.5.1 and later; --no-fetch turns it off): the public answers this computer received from "
-     "the research databases written into this program (NASA OSDR, NCBI, Grants.gov, USAspending, Crossref, DataCite, Wikidata), how long it took and the processor time used"),
+     "the research databases written into this program (NASA OSDR, NCBI, the PRIDE Archive and Europe PMC at EMBL-EBI, ProteomeXchange, Grants.gov, USAspending, Crossref, DataCite, Wikidata), how long it took and the processor time used"),
     ("only with run --chat or --chat-only (SpaceBio's administrators' computers): the text your local language model (Ollama) wrote for the request "
      "SpaceBio sent, which is built from public SpaceBio records, and how long it took"),
 ]

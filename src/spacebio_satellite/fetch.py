@@ -98,13 +98,14 @@ def run(task, *, nap, stop=lambda: False, clock=time.monotonic, cpu_clock=time.p
 
 
 # ------------------------------------------------------------------------------------------------------------ fetch/2: the weekly collections
-# SpaceBio's weekly job reads public research databases (NASA OSDR, NCBI GEO, Grants.gov, USAspending, Crossref, DataCite, Wikidata). With
+# SpaceBio's weekly job reads public research databases (NASA OSDR, NCBI GEO, PRIDE Archive, ProteomeXchange, Europe PMC, Grants.gov, USAspending, Crossref, DataCite, Wikidata). With
 # ``fetch/2`` the core lends up to 30 of those requests, written in full (method, address, parameters, body); this program makes them from
 # your address and sends the answers back as text, as they came. It only asks the hosts below, whatever the task says, at most once a
 # second per host (once a minute for Launch Library), follows redirects only inside those hosts, and never sends anything of yours.
 COLLECT_KIND = "fetch/2"
 COLLECT_HOSTS = {"visualization.osdr.nasa.gov", "eutils.ncbi.nlm.nih.gov", "www.ncbi.nlm.nih.gov", "api.grants.gov", "api.usaspending.gov",
-                 "api.crossref.org", "api.datacite.org", "query.wikidata.org", "www.wikidata.org", "en.wikipedia.org", "ll.thespacedevs.com"}
+                 "api.crossref.org", "api.datacite.org", "query.wikidata.org", "www.wikidata.org", "en.wikipedia.org", "ll.thespacedevs.com",
+                 "www.ebi.ac.uk", "ftp.pride.ebi.ac.uk", "proteomecentral.proteomexchange.org"}      # the PRIDE Archive and ProteomeXchange; offered as fetch/3, so an older program is never lent it
 HOST_FLOOR = {"ll.thespacedevs.com": 60}                       # seconds; any other host: COLLECT_FLOOR
 COLLECT_FLOOR = 1.0
 COLLECT_MAX_ITEMS = 40

@@ -55,7 +55,7 @@ version = { attr = "spacebio_satellite.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-spacebio_satellite = ["workflows/*.smk", "workflows/*.R", "workflows/*.py"]
+spacebio_satellite = ["workflows/*.smk", "workflows/*.R", "workflows/*.py", "workflows/singlecell/*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

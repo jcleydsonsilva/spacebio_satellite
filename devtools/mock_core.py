@@ -156,6 +156,16 @@ class MockCore:
         self.tasks.append(task)
         return task
 
+    def add_pride(self, accessions=("PXD070877",), terms=("microgravity",), lease_id=981):
+        """A collection lease like the ones of the PRIDE Archive step: a search per term, then the record and the files of each project."""
+        base = "https://www.ebi.ac.uk/pride/ws/archive/v3"
+        asks = [(f"{base}/search/projects", [["keyword", t], ["page", "0"], ["pageSize", "100"], ["sortDirection", "DESC"], ["sortFields", "submissionDate"]]) for t in terms]
+        for a in accessions:
+            asks += [(f"{base}/projects/{a}", []), (f"{base}/projects/{a}/files/count", []), (f"{base}/projects/{a}/files", [["page", "0"], ["pageSize", "100"]])]
+        task = self.add_collect([{"id": str(n), "method": "GET", "url": url, "params": params} for n, (url, params) in enumerate(asks, 1)], lease_id=lease_id)
+        task["pipeline"] = "PRIDE proteomics projects"
+        return task
+
     def add_ner(self, items, lease_id=960, models=None):
         """An entities lease (ner/1) of ``items`` ([{"id", "title", "abstract"}])."""
         from spacebio_satellite.ner import MODELS
@@ -490,6 +500,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="A pretend SpaceBio core for trying spacebio-satellite offline.")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--tasks", type=int, default=6, help="how many tasks to offer (cycling over the four databases)")
+    parser.add_argument("--pride", action="store_true", help="also offer one collection of the PRIDE Archive (real requests to www.ebi.ac.uk, a few seconds)")
     parser.add_argument("--approve-after", type=int, default=1)
     parser.add_argument("--approval-seconds", type=float, default=None, help="new computers wait this many seconds for an administrator before they work (try 60)")
     args = parser.parse_args(argv)
@@ -497,6 +508,8 @@ def main(argv=None):
     core.approve_after = args.approve_after
     core.approval_seconds = args.approval_seconds
     core.start(port=args.port)
+    if args.pride:
+        core.add_pride()
     for i in range(args.tasks):
         core.add_task(["europepmc", "pubmed", "crossref", "openalex"][i % 4], task_id=i + 1)
     print(f"Mock SpaceBio core on {core.url}  (Ctrl-C to stop)\n\n  export SPACEBIO_SATELLITE_URL={core.url}\n  export SPACEBIO_SATELLITE_HOME=/tmp/satellite-demo   # keep the demo apart from your real settings\n"

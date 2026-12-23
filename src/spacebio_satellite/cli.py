@@ -11,11 +11,16 @@ import time
 import webbrowser
 from dataclasses import dataclass
 
-from . import COLLECT_KIND, DE_KIND, FETCH_KIND, NER_KIND, RECORD_SCHEMAS, TASK_KINDS, VECTOR_KIND, __version__, auth
+from . import COLLECT_KIND, COLLECT3_KIND, DE_KIND, FETCH_KIND, NER_KIND, RECORD_SCHEMAS, TASK_KINDS, VECTOR_KIND, __version__, auth
 from . import de as de_work
 from . import amplicon as amplicon_work
 from . import assemble as assemble_work
 from . import chipseq as chipseq_work
+from . import methyl as methyl_work
+from . import metabolome as metabolome_work
+from . import singlecell as singlecell_work
+from . import proteome as proteome_work
+from . import mirna as mirna_work
 from . import isolate as isolate_work
 from . import metagenome as metagenome_work
 from . import quant as quant_work
@@ -104,7 +109,7 @@ def cmd_login(args, out):
         plan = machine_info.budget(computer)
     except ValueError:                                          # a bad SPACEBIO_SATELLITE_MAX_* value: describe the default budget; `run` explains the error
         plan = machine_info.budget(computer, str(max(1, computer.cpus // 2)), "50%" if computer.ram_gb else None)
-    kinds = ((VECTOR_KIND,) if vector_work.installed() else ()) + ((NER_KIND,) if ner_work.installed() else ()) + ((DE_KIND,) if de_work.installed() else ()) + (FETCH_KIND, COLLECT_KIND) + TASK_KINDS
+    kinds = ((VECTOR_KIND,) if vector_work.installed() else ()) + ((NER_KIND,) if ner_work.installed() else ()) + ((DE_KIND,) if de_work.installed() else ()) + (FETCH_KIND, COLLECT_KIND, COLLECT3_KIND) + TASK_KINDS
     result = auth.login(api, out, label=label, machine=machine_info.profile(computer, plan), capabilities=kinds, open_browser=not args.no_browser, sleep=DEPS.sleep, clock=DEPS.clock, opener=DEPS.opener)
     where = ctx.store.set(ctx.server, result["access_token"], allow_plaintext=args.allow_plaintext_token)
     ctx.settings.default_server = ctx.server
@@ -290,6 +295,28 @@ def cmd_run(args, out):
     options.chipseq = bool(args.chipseq) and not options.chat_only
     if options.chipseq and not chipseq_work.supported():
         raise UsageError(f"--chipseq needs macOS or Linux (the toolbox has no build for {quant_work.platform_key()}; on Windows use WSL)")
+    options.mirna = bool(args.mirna) and not options.chat_only
+    if options.mirna and not mirna_work.supported():
+        raise UsageError(f"--mirna needs macOS or Linux (the toolbox has no build for {quant_work.platform_key()}; on Windows use WSL)")
+    options.methylation = bool(args.methylation) and not options.chat_only
+    if options.methylation and not methyl_work.supported():
+        raise UsageError(f"--methylation needs macOS or Linux (the toolbox has no build for {quant_work.platform_key()}; on Windows use WSL)")
+    options.proteomics = bool(args.proteomics) and not options.chat_only
+    options.proteomics_max_gb = args.proteomics_max_gb or proteome_work.DEFAULT_MAX_GB
+    if options.proteomics and not proteome_work.supported():
+        raise UsageError(f"--proteomics needs a Mac with an Apple chip or Linux on x86 (the toolbox has no build for {quant_work.platform_key()}; on Windows use WSL)")
+    if options.proteomics:
+        out.say("Proteomics: on. Thermo raw files are read with RawFileReader reading tool. Copyright (c) 2016 by Thermo Fisher Scientific, Inc. All rights reserved (its licence comes with the ThermoRawFileParser package).")
+    options.metabolomics = bool(args.metabolomics) and not options.chat_only
+    options.metabolomics_max_gb = args.metabolomics_max_gb or metabolome_work.DEFAULT_MAX_GB
+    if options.metabolomics and not metabolome_work.supported():
+        raise UsageError(f"--metabolomics needs macOS 14 or later, or Linux on x86 (OpenMS has no build for this {quant_work.platform_key()} system; on Windows use WSL)")
+    if options.metabolomics and not options.proteomics:
+        out.say("Metabolomics: on. Thermo raw files are read with RawFileReader reading tool. Copyright (c) 2016 by Thermo Fisher Scientific, Inc. All rights reserved (its licence comes with the ThermoRawFileParser package).")
+    options.single_cell = bool(args.single_cell) and not options.chat_only
+    options.single_cell_max_gb = args.single_cell_max_gb or singlecell_work.DEFAULT_MAX_GB
+    if options.single_cell and not singlecell_work.supported():
+        raise UsageError(f"--single-cell needs macOS or Linux (the toolbox has no build for {quant_work.platform_key()}; on Windows use WSL)")
     options.isolates = bool(args.isolates) and not options.chat_only
     if options.isolates and not isolate_work.supported():
         raise UsageError(f"--isolates needs macOS or Linux on x86 (Bakta has no build for {quant_work.platform_key()}; on Windows use WSL)")
@@ -552,8 +579,16 @@ def build_parser():
     p.add_argument("--kraken", action="store_true", help="also profile shotgun metagenomics samples with Kraken2 (GeneLab's lighter method): needs about 12 GB of memory and 20 GB of disk, so off by default")
     p.add_argument("--assemble", action="store_true", help="also assemble microbial isolates from their raw reads with fastp and SPAdes (about 2 GB of reads per task, 12 GB of memory, 25 GB of disk, half an hour to two hours of work), so off by default")
     p.add_argument("--chipseq", action="store_true", help="also align ChIP-seq, CUT&RUN and CUT&Tag reads with fastp and bowtie2 (where proteins and histone marks sit on the genome; studies that published only their reads): about 8 GB of memory, 15 GB of disk, up to 2 GB of reads per task, so off by default")
+    p.add_argument("--mirna", action="store_true", help="also count the microRNAs of small RNA-seq samples (studies that published only their reads): about 4 GB of memory, 5 GB of disk, a download of about 0.25 GB per task, so off by default")
+    p.add_argument("--methylation", action="store_true", help="also count the DNA methylation of bisulfite sequencing runs with Trim Galore and Bismark (studies that published only their reads): about 16 GB of memory, 60 GB of disk, several GB of reads per task, hours of work, so off by default")
+    p.add_argument("--proteomics", action="store_true", help="also find and measure the proteins of mass spectrometry studies from their raw files with Sage and MS2Rescore (one whole study per task): about 16 GB of memory, 50 GB of disk, several GB of raw files per task, up to a few hours of work, so off by default; on a Mac it needs an Apple chip and Rosetta. The raw files are read with Thermo Fisher's RawFileReader, under Thermo's own licence")
+    p.add_argument("--proteomics-max-gb", type=float, metavar="GB", help=f"the largest study to download for --proteomics (default {proteome_work.DEFAULT_MAX_GB:g} GB; deleted after each task)")
+    p.add_argument("--metabolomics", action="store_true", help="also find and measure the metabolites of LC-MS studies from their files with OpenMS, and compare their fragment spectra with MassBank (one whole study per task): about 8 GB of memory, 25 GB of disk, one to ten GB of files per task, so off by default; needs macOS 14 or later, or Linux on x86. Thermo raw files are read with Thermo Fisher's RawFileReader, under Thermo's own licence")
+    p.add_argument("--metabolomics-max-gb", type=float, metavar="GB", help=f"the largest study to download for --metabolomics (default {metabolome_work.DEFAULT_MAX_GB:g} GB; deleted after each task)")
+    p.add_argument("--single-cell", action="store_true", help="also group the cells of single-cell RNA-seq studies and name their types with scanpy, from the count matrices their authors published (one study or one tissue per task): about 12 GB of memory, 8 GB of disk, usually under 0.5 GB of matrices per task (up to 4 GB), some minutes of work, so off by default")
+    p.add_argument("--single-cell-max-gb", type=float, metavar="GB", help=f"the largest study to download for --single-cell (default {singlecell_work.DEFAULT_MAX_GB:g} GB; deleted after each task)")
     p.add_argument("--isolates", action="store_true", help="also annotate assembled isolate genomes (microbes from the ISS and spacecraft clean rooms) with Bakta and screen them for resistance genes with AMRFinderPlus: about 4 GB of memory, a 1.5 GB database kept on disk, tasks of a few minutes, so off by default")
-    p.add_argument("--metagenome-max-gb", type=float, metavar="GB", help=f"the largest sample to download for --metagenome, --kraken and --chipseq (default {metagenome_work.DEFAULT_MAX_GB:g} GB; deleted after each task)")
+    p.add_argument("--metagenome-max-gb", type=float, metavar="GB", help=f"the largest sample to download for --metagenome, --kraken, --chipseq, --mirna and --methylation (default {metagenome_work.DEFAULT_MAX_GB:g} GB; deleted after each task)")
     p.add_argument("--amplicon-max-gb", type=float, metavar="GB", help=f"the largest study to download for --amplicon (default {amplicon_work.DEFAULT_MAX_GB:g} GB; deleted after each task)")
     p.add_argument("--raw-reads-max-gb", type=float, metavar="GB", help=f"the largest run to download (default {quant_work.DEFAULT_MAX_GB:g} GB; the reads are streamed, not stored)")
     p.add_argument("--no-vectors", action="store_true", help="do not compute meaning-search vectors of papers even when the [vectors] extra is installed")

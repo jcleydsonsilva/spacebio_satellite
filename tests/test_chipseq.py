@@ -184,9 +184,88 @@ def test_too_many_positions_are_thinned_the_same_way_everywhere(tmp_path):
 def test_a_task_this_program_would_not_run_is_refused():
     base = make_task(reads())
     genome = base["genome"]
-    cases = [dict(workflow="chipseq/2"), dict(tools={"bowtie2": "2.4.0", "fastp": "1.4.0"}), dict(allowed_hosts=["github.com"]), dict(toolbox=None), dict(max_download_bytes=10), dict(layout="PAIRED"),
+    cases = [dict(workflow="chipseq/3"), dict(settings={"mapq": 30, "max_tags": 1000, "length_required": 25, "preset": "sensitive"}),
+             dict(workflow="chipseq/2", settings={"mapq": 30, "max_tags": 1000, "length_required": 25, "preset": "fast"}),
+             dict(files=[{**base["files"][0], "format": "sra"}]), dict(tools={"bowtie2": "2.4.0", "fastp": "1.4.0"}), dict(allowed_hosts=["github.com"]), dict(toolbox=None), dict(max_download_bytes=10), dict(layout="PAIRED"),
              dict(genome={**genome, "key": "../x"}), dict(genome={**genome, "sha256": ""}), dict(genome={**genome, "chromosomes": []}), dict(settings={"mapq": 30, "max_tags": 10**9, "length_required": 25})]
     for change in cases:
         with pytest.raises(metagenome.MetagenomeRefused):
             chipseq.check({**base, **change})
     assert chipseq.check(base)[0] == base["files"]
+
+
+
+def sra_task(paired=True):
+    data = b"SRA-FILE"
+    task = make_task(reads(paired), workflow="chipseq/2", kind="chipseq/2", settings={"mapq": 30, "max_tags": 1000, "length_required": 25, "preset": "sensitive"},
+                     allowed_hosts=["github.com", "sra-pub-run-odp.s3.amazonaws.com", "ftp.ensembl.org", "conda.anaconda.org"])
+    task["files"] = [{"name": "SRR1.sra", "url": "https://sra-pub-run-odp.s3.amazonaws.com/sra/SRR1/SRR1", "bytes": len(data), "md5": hashlib.md5(data).hexdigest(),
+                      "format": "sra", "source": "ncbi", "reads": 40 if paired else 20}]
+    task["layout"] = "PAIRED" if paired else "SINGLE"
+    return task, data
+
+
+def run_sra(tmp_path, task, served_bytes, calls, unequal=False):
+    """chipseq.run with fasterq-dump writing the mates (plain FASTQ, and reads without a mate), fastp as in the other tests, bowtie2 our pairs."""
+    fastp = fastp_only(calls)
+    plain = lambda n: gzip.decompress(fastq(n))
+
+    def run(cmd, **kw):
+        name = os.path.basename(cmd[0])
+        if name == "bowtie2-build":
+            calls.append(cmd)
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        if name == "fasterq-dump":
+            calls.append(cmd)
+            out = cmd[cmd.index("--outdir") + 1]
+            os.makedirs(out, exist_ok=True)
+            assert open(cmd[-1], "rb").read() == served_bytes
+            open(os.path.join(out, "run_1.fastq"), "wb").write(plain(20))
+            open(os.path.join(out, "run_2.fastq"), "wb").write(plain(19 if unequal else 20))
+            open(os.path.join(out, "run.fastq"), "wb").write(plain(3))
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        for flag in ("--in1", "--in2"):                                   # the fake fastp reads gzip
+            path = cmd[cmd.index(flag) + 1]
+            data = open(path, "rb").read()
+            if data[:2] != b"\x1f\x8b":
+                open(path, "wb").write(gzip.compress(data))
+        return fastp(cmd, **kw)
+
+    sam = tmp_path / "alignments.sam"
+    sam.write_text(PAIRS)
+
+    def popen(cmd, **how):
+        calls.append(cmd)
+        how.pop("env", None)
+        if os.path.basename(cmd[0]) == "bowtie2":
+            return subprocess.Popen([sys.executable, "-c", f"import sys; sys.stdout.write(open({str(sam)!r}).read())"], **how)
+        return subprocess.Popen([sys.executable] + cmd[1:], **how)
+    session = Session({task["files"][0]["url"]: served_bytes, task["genome"]["url"]: GENOME})
+    return chipseq.run(task, cache=str(tmp_path / "cache"), threads=4, session=session, workdir=str(tmp_path), ensure_toolbox=lambda box, **k: str(tmp_path / "env"),
+                       subprocess_run=run, popen=popen, sleep=lambda s: None)
+
+
+def test_a_run_from_ncbi_is_its_sra_file_turned_into_fastq(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    task, data = sra_task()
+    assert chipseq.check(task)[2]["preset"] == "sensitive"
+    calls = []
+    body = run_sra(tmp_path, task, data, calls)
+    assert body["workflow"] == "chipseq/2"
+    assert body["files"] == [{"name": "SRR1.sra", "md5": hashlib.md5(data).hexdigest(), "bytes": len(data), "reads": 40}]     # both mates, not the unmated reads
+    dump = [c for c in calls if os.path.basename(c[0]) == "fasterq-dump"][0]
+    assert "--split-3" in dump and dump[-1].endswith("run.sra")
+    aligner = [c for c in calls if os.path.basename(c[0]) == "bowtie2"][0]
+    assert "--sensitive" in aligner and "--very-sensitive" not in aligner and "-1" in aligner
+    assert not [n for n in os.listdir(tmp_path) if n.startswith("spacebio-chipseq-")]
+
+
+def test_an_sra_file_that_is_not_the_archives_or_mates_that_differ_are_not_used(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    task, data = sra_task()
+    calls = []
+    with pytest.raises(metagenome.MetagenomeFailed):
+        run_sra(tmp_path, task, b"OTHER-FILE", calls)
+    assert not [c for c in calls if os.path.basename(c[0]) in ("fasterq-dump", "bowtie2")]
+    with pytest.raises(metagenome.MetagenomeFailed, match="different numbers"):
+        run_sra(tmp_path, task, data, [], unequal=True)

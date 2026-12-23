@@ -392,11 +392,12 @@ The production server has no language model. A satellite run with `--chat` (or `
 * What leaves the computer for this kind: the public answers, how long it took and the processor time.
 
 ### 11k. `fetch/2`: the requests of the weekly collections, additive
-* The weekly job reads public research databases: NASA OSDR (datasets and samples), NCBI GEO, Grants.gov, USAspending (contracts and grant awards), Crossref and DataCite (paper records), Wikidata (the space-industry directory). Each step asks thousands of questions. With `fetch/2` satellites ask them; the server keeps everything else.
+* The weekly job reads public research databases: NASA OSDR (datasets and samples), NCBI GEO, PRIDE Archive, ProteomeXchange, Europe PMC, Grants.gov, USAspending (contracts and grant awards), Crossref and DataCite (paper records), Wikidata (the space-industry directory). Each step asks thousands of questions. With `fetch/2` satellites ask them; the server keeps everything else.
 * The server does not change those steps. A step that satellites may take (`SATELLITE_COLLECT_STEPS`) is handed over by the weekly job when a computer offered `fetch/2` in the last 48 hours (`SATELLITE_COLLECT_ONLINE_HOURS`); otherwise the server runs it as before. A handed-over step becomes a *run*. A round runs the step's own command on the server, inside a transaction, with every HTTP request answered from the answers gathered so far. A request without an answer fails like a network error, the command carries on, and the request is written down. The round is then undone. When all written-down requests have answers, the next round runs (it may need the next page, or the details of what a page listed). The round that needs nothing is kept. A run not finished in 72 hours (`SATELLITE_COLLECT_FALLBACK_HOURS`) is done by the server.
 * A program that lists `"fetch/2"` in `capabilities` may be lent up to 30 requests (`SATELLITE_COLLECT_BATCH`), after `fetch/1` and before new paper searches: `{"id": 12, "kind": "fetch/2", "pipeline": "NASA OSDR datasets", "allowed_hosts": ["visualization.osdr.nasa.gov"], "min_interval_s": {"visualization.osdr.nasa.gov": 1}, "max_bytes": 8000000, "items": [{"id": "501", "method": "GET", "url": "https://visualization.osdr.nasa.gov/biodata/api/v2/dataset/OSD-48/", "params": []}, {"id": "502", "method": "POST", "url": "https://api.grants.gov/v1/api/search2", "params": [], "json": {...}}], "result_path": "fetch/12/result", "release_path": "fetch/12/release"}`. `params` and a form `data` are `[name, value]` pairs; `data` may also be a string; `json` is a JSON body. The lease lasts 40 minutes.
 * Keys and e-mail addresses never leave the server: `api_key`, `email`, `mailto`, `token` and similar parameters are left out before a request is lent (the public answer is the same). A request that logs in, or goes to a host not listed for the step (Unpaywall, which needs the project's e-mail), is made by the server itself.
-* The program asks only the hosts written into it (the official client: OSDR, NCBI E-utilities and GEO, Grants.gov, USAspending, Crossref, DataCite, Wikidata and Wikipedia, Launch Library), at most once a second per host (once a minute for Launch Library), honours `Retry-After`, follows redirects only inside the allowed hosts and refuses an answer over `max_bytes`.
+* `"fetch/3"` in `capabilities`, beside `"fetch/2"`, says that the program also knows the hosts added later: `www.ebi.ac.uk` and `ftp.pride.ebi.ac.uk` (the PRIDE Archive of proteomics projects and their sample tables, step `pride`) and `proteomecentral.proteomexchange.org` (the projects of jPOST, MassIVE, iProX and other repositories, step `proteomexchange`; the step `europepmc`, papers that name a proteomics project, asks both). Nothing else changes: the tasks are `fetch/2` tasks, with the same results and checks. The server lends requests to these hosts, and hands the step over, only to computers that offer `fetch/3`; an older program would refuse the whole lease.
+* The program asks only the hosts written into it (the official client: OSDR, NCBI E-utilities and GEO, the PRIDE Archive, ProteomeXchange, Grants.gov, USAspending, Crossref, DataCite, Wikidata and Wikipedia, Launch Library), at most once a second per host (once a minute for Launch Library), honours `Retry-After`, follows redirects only inside the allowed hosts and refuses an answer over `max_bytes`.
 * `POST fetch/{id}/result` with `{"results": [{"id": "501", "status": 200, "text": "...the body as it came..."}, {"id": "502", "status": 0, "text": ""}], "seconds": 45.0, "cpu_seconds": 0.3}` answers `202`. Status 0 means the network failed. A request may be left out; each result must be a request of the lease, once (`422 invalid_request` otherwise). The body may be up to 60 MB decompressed (`SATELLITE_COLLECT_MAX_BODY_BYTES`). `POST fetch/{id}/release` gives the requests back without blame.
 * The `satellite-collect` job (every 5 minutes) asks a sample of each lease again (one answer; two for a newcomer). JSON is compared as data. If an answer differs, the server asks once more: when its own two answers differ too, the source changes by itself and the member is not blamed; otherwise the lease is refused, costs a **strike**, and its requests are lent again. Answers with status 200 to 499 (except 408, 425, 429) are used as they are; the others are asked again, and after 4 failed attempts the server asks itself. Answers are cleared when the run ends. Accepted leases count as work (`SatelliteWork`, kind `fetch/2`, `records` = answers used) and earn no points.
 * **Vectors of datasets, series, companies and funding** go through `embed/1`, with no change to the program: the server cuts each row's text into the pieces `embed_document` encodes (same tokenizer, window and limit), lends them as items `"osdr:123:0"`, `"osdr:123:1"`... (a row whole, in one lease, up to 64 pieces), checks a sample like paper vectors, and saves the mean of the pieces, normalised. They come after the papers that have no vector.
@@ -558,9 +559,137 @@ immunoprecipitation or its control). Same machinery as §11n to §11r (`profiler
 * **Checks.** The core reads every position (inside its chromosome, in order, as many as counted). Two computers must agree on the SHA-256, the counts and the reads fastp kept.
 * **Storage.** The positions go to the run's sample; when every sample of the study is there the core analyses it and shows it at `/chipseq/`.
 
+### 11t. `mirna/1`: the microRNAs of a small RNA-seq sample (fastp and matching), additive
+
+Small RNA-seq studies of NASA OSDR that published only their reads. One task is one sample, one file of single reads. Same machinery as §11n to §11s (`profiler: mirna`, `assay: mirna`).
+A `claim` with `"mirna/1"` in `capabilities` (and optionally `metagenome_max_gb`) may get:
+
+```json
+{"id": 71, "kind": "mirna/1", "workflow": "mirna/1", "tools": {"fastp": "1.4.0", "counting": "1"}, "database": "mirbase-23.1-mmu-<8 characters>",
+ "toolbox": {"name": "chipseq-1", "lists": {"<platform>": "<sha256>"}, "micromamba": {...}},
+ "reference": {"key": "mirbase-23.1-mmu-<8 characters>", "sha256": "<of the JSON>", "hairpins": "<base64 of the gzip of the JSON [[name, sequence, [[mature, start, end], ...]], ...]>"},
+ "accession": "OSD-334", "sample": "F1-Heart", "layout": "SINGLE", "files": [{"name": "..._RawData.fq.gz", "url": "...", "bytes": 1, "md5": "", "reads": 0}],
+ "settings": {"adapter": "TGGAATTCTCGGGTGCCAAGG", "length_required": 16},
+ "allowed_hosts": [...], "max_download_bytes": 5000000000, "result_path": "...", "release_path": "..."}
+```
+
+* **Run.** `fastp --adapter_sequence <adapter> --length_required 16`, then the program's `mirna_counting.py`, the same file as the core's `mirna/counting.py` (its `VERSION` is `tools.counting`): reads of 16 to 30
+  bases, found in a hairpin exactly or else with one mismatch, belong to a mature microRNA when they start within 2 bases of it and end within 5; a read of n microRNAs gives 1/n to each.
+* **Requirements.** `{"cpus": 2, "ram_gb": 4, "disk_free_gb": 5}`; the lease lasts 40 minutes plus one per 20 MB of reads.
+* **Result** (`POST …/result`): `{"workflow", "tools", "database", "files": [{"name", "bytes", "md5", "reads"}], "fastp": {"reads_in", "reads_out", "adapter_trimmed_reads", ...},
+  "counts": {"mmu-miR-1a-3p": 1234.5, ...}, "tally": {"reads", "too_short", "too_long", "unclear", "mirna", "exact", "hairpin", "other", "distinct"}, "lengths": {"22": 1000, ...}, "versions", "seconds", "cpu_seconds"}`.
+* **Checks.** Names of the reference, numbers that add up, and two computers that send the same counts, tally and lengths.
+* **Storage.** The counts go to the sample; when every sample of the study is there the core compares its groups and shows them at `/mirna/`.
+
+### 11u. `chipseq/2`: reads from NCBI and long reads, additive
+
+The same task as §11s with three differences. A program offers `chipseq/1`, `chipseq/2` or both.
+
+* **Reads from NCBI.** `files` may be one entry with `"format": "sra", "source": "ncbi"`: the run's `.sra` file on NCBI's free copy at Amazon, with its size and md5 (both mates in one file). The program turns it into FASTQ
+  with `fasterq-dump` (sra-tools 3.4.1, in the toolbox `chipseq-2`) and reports the one file, with the reads of both mates counted.
+* **`settings.preset`** is `very-sensitive`, or `sensitive` when the reads are 100 bases or longer (measured on 150-base reads: about the same fragments in much less time).
+* **`workflow`** is `chipseq/2`, and `tools` and `toolbox` are its own. The result, the checks and the storage are those of `chipseq/1`.
+
+### 11v. `methyl/1`: the DNA methylation of a bisulfite sequencing run (Trim Galore and Bismark), additive
+
+Bisulfite sequencing studies of NASA OSDR and NCBI GEO that published only their reads. One task is one sequencing run. Same machinery as §11n to §11u (`profiler: methyl`, `assay: methyl`).
+A `claim` with `"methyl/1"` in `capabilities` (and optionally `metagenome_max_gb`) may get:
+
+```json
+{"id": 81, "kind": "methyl/1", "workflow": "methyl/1", "tools": {"bismark": "0.25.1", "bowtie2": "2.5.5", "trim-galore": "0.6.11"}, "database": "mouse-ens113",
+ "toolbox": {"name": "methyl-1", "lists": {"<platform>": "<sha256>"}, "micromamba": {...}},
+ "genome": {"key": "mouse-ens113", "url": "...fa.gz", "sha256": "...", "bytes": 1, "chromosomes": [["1", 195154279], ...], "organelles": ["MT"]},
+ "accession": "OSD-…", "sample": "SRR…", "layout": "SINGLE", "files": [{"name": "SRR….sra", "url": "...", "bytes": 1, "md5": "...", "reads": 0, "format": "sra", "source": "ncbi"}],
+ "settings": {"library": "rrbs", "strands": "directional", "max_sites": 45000000},
+ "allowed_hosts": [...], "max_download_bytes": 10000000000, "result_path": "...", "release_path": "..."}
+```
+
+* **Run.** `trim_galore` (`--rrbs` when `library` is `rrbs`), `bismark --bowtie2` (`strands`: `directional`, `non_directional` or `pbat`), for `wgbs` `deduplicate_bismark` (in `rrbs` every fragment begins at a
+  cut, so duplicates cannot be told and are kept), `bismark_methylation_extractor --comprehensive --bedGraph` (paired: `--no_overlap`), then `workflows/methyl_counts.py`. The genome is prepared once and kept.
+* **Requirements.** `{"cpus": 4, "ram_gb": 16, "disk_free_gb": 60}`; the lease lasts four hours plus a minute per 8 MB of reads. All four platforms have the toolbox.
+* **Result** (`POST …/result`, up to 200 MB decompressed): `{"workflow", "tools", "database", "files", "fastp": {"reads_in", "reads_out"} (before and after the trimming, both mates counted), "alignment": {"analysed",
+  "unique", "duplicates", "chh_methylated", "chh_unmethylated", "sites", "methylated", "unmethylated"}, "sites": "<base64 of the zlib-compressed SBM1 bytes>", "sites_sha256", "versions", "seconds", "cpu_seconds"}`.
+* **SBM1.** The line `SBM1`, one line of JSON (`{"chromosomes": [[name, length, n], ...]}`, the genome's, in its order), then for all the positions: the 1-based positions as differences (unsigned 32 bits, all lowest
+  bytes first), the methylated reads and the unmethylated reads (16 bits each, the same way; 65,535 at the most). The two strands of a CpG are two positions.
+* **Checks.** The core reads every position (inside its chromosome, in order, with at least one read, as many as counted) and refuses a result with fewer than 98% of them on CpGs of its own genome. Two computers must agree
+  on the SHA-256 and the numbers.
+* **Storage.** The accepted counts are written as Bismark's `.cov.gz`; when every run of the study is there, `methylation_import` brings it in and it is shown at `/methylation/`.
+
 ### Invitations and the administrator's approval of a login (website only, not part of the API)
 
 * **Invitations.** An administrator adds a member by e-mail: the core makes a **one-time link** `/satellite/invite/<token>/` (`sbi_` + 43 characters; only a SHA-256 is stored; shown once, valid `SATELLITE_INVITE_DAYS` = 14 days by default, replaceable). The person signs in, reads the terms of section 9 and accepts. Accepting records **their own** consent (`satellite_consent_version`) and **pre-approves** their computers (`ContributorProfile.satellite_preapproved_at`): a device minted for a pre-approved member is approved at once even when `require_approval` is on. The account that accepts must carry the invited address (its own, or one the sign-in provider verified); every other failure (unknown, expired, used, cancelled, wrong account) is the same plain page, and the address is only shown masked (`b**@example.com`). One live invitation per address; guessing links is throttled (30 wrong tokens per address per hour). The page sets `Referrer-Policy: same-origin`: `no-referrer` would make browsers send `Origin: null` and Django would refuse the form.
 * **Pre-approval without a link.** An address that already belongs to a member who accepted the terms is simply pre-approved (*Add a member*); *Trust* / *Require approval* in the Members table toggles it.
 * **A login in progress.** The administrator can **approve it for their own account** (*Approve as me*; if they have not accepted the terms yet they are sent to the activation page to read them first) or **cancel** it. It is never approved for somebody else: nobody can give another person's consent. To connect a computer for someone else, invite them.
 * **Audit.** `satellite.invite`, `invite_revoke`, `invite_accept` (by the member), `preapprove`, `unpreapprove`, `login_approve`, `login_cancel`, `rename`, besides the earlier `approve`, `deny`, `revoke`, `suspend`, `reinstate`, `control`. The *Activity* tab lists them.
+
+### 11w. `proteome/1`: the proteins of one mass spectrometry study from its raw files (Sage and MS2Rescore), additive
+
+Proteomics projects of the PRIDE Archive (and other ProteomeXchange repositories) whose Thermo raw files are public. One task is one whole study, since quantities are compared across all its runs. Same machinery as §11n to §11v (`profiler: proteome`, `assay: proteome`).
+A `claim` with `"proteome/1"` in `capabilities` (and optionally `proteome_max_gb`, the largest study this computer takes) may get:
+
+```json
+{"id": 90, "kind": "proteome/1", "workflow": "proteome/1", "tools": {"sage": "0.14.7", "ms2rescore": "4.0.2", "thermorawfileparser": "2.0.0.dev", "table": "1"}, "database": "dradiodurans-2026-04",
+ "toolbox": {"name": "proteome-1", "lists": {"<platform>": "<sha256>"}, "micromamba": {...}}, "reader": {"name": "thermoraw-1", ...the same form...},
+ "accession": "PXD020047", "sample": "PXD020047", "proteome": {"key": "dradiodurans-2026-04", "sha256": "...", "bytes": 1234567, "path": "proteomes/dradiodurans-2026-04"},
+ "models": {"HCD2019": [{"name", "url", "sha256"}, ...two files], "CID": [...], "TMT": [...]},
+ "files": [{"name": "LEO1.raw", "url": "https://ftp.pride.ebi.ac.uk/...", "bytes": 912345678, "sha1": "... or empty when the archive gives none"}],
+ "samples": [{"name": "LEO1", "files": ["LEO1.raw"]}], "settings": {"label": "lfq", "enzyme": "trypsin", "cysteine": "carbamidomethyl"}, "allowed_hosts": [...], "max_download_bytes": 100000000000, "result_path": "...", "release_path": "..."}
+```
+
+* `GET proteomes/<key>` gives the proteins to search (reviewed UniProt entries, or the whole proteome of a microbe, and 81 common contaminants named `Cont_`), FASTA in gzip; `proteome.sha256` is that of the unpacked bytes. It needs the token.
+* `samples`: several files under one name are fractions or repeated runs of one sample. With TMT (`label` `tmt6`, `tmt10`, `tmt11`, `tmt16`, `tmt18`) a sample is a plex.
+* **What the program runs.** Each raw file is downloaded in parts that are taken up where they were cut, checked and turned into mzML by ThermoRawFileParser, then deleted. The program reads from the mzML how the spectra were made and picks the settings: it refuses data-independent runs,
+  runs made in different ways, ETD and low-resolution MS1. Sage searches all runs together (20 ppm; fragments 20 ppm or 0.5 Da; two missed cleavages; oxidation of methionine and acetylation of the protein's start; decoys made by reversing). MS2Rescore scores the matches again with the spectra
+  (MS2PIP) and the retention times (DeepLC) predicted for them, one run at a time so that memory does not grow with the study; `workflows/proteome_rescore.py` then trains one model for all the runs. `workflows/proteome_table.py` keeps 1% of false discoveries among spectra, peptides and proteins (target against decoy of the same protein), groups the proteins that share all their peptides and gives each a quantity per sample: MaxLFQ (areas below a run's floor, that of 95% of the peptides identified in it, are not quantities), or
+  the medians of the reporters.
+* **Result.** `{"workflow", "tools", "database", "files": [{"name", "bytes", "sha1", "md5"}], "method", "runs", "totals", "contaminants", "table": "<base64 of the zlib-compressed JSON>", "table_sha256", "versions", "seconds", "cpu_seconds"}`. The table is `{"columns": [...], "proteins": [{"accessions",
+  "contaminant", "peptides", "own", "used", "q", "values"}]}`, the values in log2 before any normalisation, `null` when not measured. No spectrum and no file is sent.
+* **Checks.** The files are those of the task (size, and SHA-1 when the archive gives it); the columns are those the task implies; each protein is in the proteome and in one group; counts add up.
+* **Agreement.** Two computers do not give the same last digits, so two results agree when they name nearly the same groups (at least 95% of all) and the quantities of each sample correlate at 0.99 or more. The first of the two is kept.
+* **Hosts.** The archive of the files, `genesis.ugent.be` (the MS2PIP models, pinned by SHA-256) and the toolbox's hosts.
+* **Platforms.** `osx-arm64` and `linux-64`. Thermo's library exists only for Intel, so `thermoraw-1` lists the Intel packages for a Mac with an Apple chip, which runs them with Rosetta.
+
+### 11x. `metabolome/1`: the features of one LC-MS metabolomics study from its files (OpenMS and MassBank), additive
+
+Metabolomics studies of MetaboLights with `.mzML` or Thermo `.raw` files. One task is one whole study, since features are linked, and measured, over all its runs. Same machinery as §11n to §11w (`profiler: metabolome`, `assay: metabolome`).
+A `claim` with `"metabolome/1"` in `capabilities` (and optionally `metabolome_max_gb`, the largest study this computer takes) may get:
+
+```json
+{"id": 91, "kind": "metabolome/1", "workflow": "metabolome/1", "tools": {"openms": "3.6.0", "matchms": "1.0.0", "massbank": "2026.11", "thermorawfileparser": "2.0.0.dev", "table": "1"},
+ "toolbox": {"name": "metabolome-1", "lists": {"<platform>": "<sha256>"}, "micromamba": {...}}, "reader": {"name": "thermoraw-1", ...the same form, used only for .raw files...},
+ "accession": "MTBLS14057", "sample": "MTBLS14057", "library": {"name": "MassBank_NISTformat.msp", "url": "https://github.com/MassBank/...", "bytes": 142757785, "sha256": "..."},
+ "files": [{"name": "DERIVED_FILES/POS/C1.mzML", "url": "https://ftp.ebi.ac.uk/...", "bytes": 38100000, "sha256": "...", "sample": "C_1", "modes": ["positive"]}],
+ "samples": ["C_1", "..."], "settings": {"ppm": 5, "min_runs": 3}, "allowed_hosts": [...], "max_download_bytes": 60000000000, "result_path": "...", "release_path": "..."}
+```
+
+* `modes`: the ion modes a file holds; one that alternates has both. Every sample has one file for each mode the study has. Pooled controls and blanks are samples like the others: the program is not told which they are.
+* `settings.ppm`: how far an m/z may be from itself between runs (5 for an Orbitrap, 15 for a time-of-flight). `min_runs`: a feature found in fewer runs is not kept.
+* **What the program runs.** `workflows/metabolome_table.py`: profile spectra are centroided (PeakPickerHiRes); mass traces, chromatographic peaks and isotopes are found in every run (MassTraceDetection, ElutionPeakDetection, FeatureFindingMetabo; the noise is the median peak of the study, or the level that leaves 400 peaks a scan when that is higher); runs are linked with
+  retention times aligned (FeatureGroupingAlgorithmKD); each feature is then integrated again in every run at its aligned time, so that a value is missing only where there is no signal; ions of one compound are joined by mass difference, time (2 s) and correlation over the runs (0.8); fragment spectra are
+  compared with MassBank's by spectral entropy (matchms; at least 0.75, three fragments in common).
+* **Result.** `{"workflow", "tools", "files": [{"name", "bytes", "sha256"}], "runs", "totals", "table": "<base64 of the zlib-compressed JSON>", "table_sha256", "versions", "seconds", "cpu_seconds"}`. The table is `{"modes": {"positive": {"columns": [...], "features": [{"mz", "rt" (seconds), "group", "ion", "charge",
+  "spectrum" (null, or {"name", "record", "inchikey", "formula", "ion", "score", "peaks"}), "values"}]}}}`, areas as measured, before any normalisation, `null` where there is no signal. No spectrum and no file is sent.
+* **Checks.** The files are those of the task (size and SHA-256); modes and columns are those the task implies; masses, times, ions and areas can be; counts add up.
+* **Agreement.** Two results agree when at least 90% of the features are in both (5 ppm, 5 s) and, in every run, the areas correlate at 0.98 or more. The first of the two is kept.
+* **Hosts.** `ftp.ebi.ac.uk` (files by the names MetaboLights publishes; its folders are never listed), GitHub (MassBank's release, pinned by SHA-256) and the toolbox's hosts.
+* **Platforms.** `osx-arm64` and `osx-64` with macOS 14 or later, and `linux-64`; `.raw` files only where `thermoraw-1` runs (`osx-arm64` with Rosetta, `linux-64`).
+
+### 11y. `singlecell/1`: the cell types of one single-cell study from its published count matrices (scanpy), additive
+
+Single-cell RNA-seq studies of NCBI GEO (10x matrices, one set per sample) and of NASA GeneLab (STARsolo). One task is one study, or one tissue of a study that has many, since its cells are grouped together. No reads are involved. Same machinery as §11n to §11x (`profiler: singlecell`, `assay: singlecell`).
+A `claim` with `"singlecell/1"` in `capabilities` (and optionally `singlecell_max_gb`, the largest study this computer takes) may get:
+
+```json
+{"id": 95, "kind": "singlecell/1", "workflow": "singlecell/1", "tools": {"scanpy": "1.10.4", "anndata": "0.10.9", "engine": "2"},
+ "toolbox": {"name": "singlecell-1", "lists": {"<platform>": "<sha256>"}, "micromamba": {...}}, "accession": "GSE295428", "sample": "GSE295428-Marrow",
+ "files": [{"name": "GSM8947879_..._matrix.mtx.gz", "url": "https://ftp.ncbi.nlm.nih.gov/geo/samples/...", "bytes": 24100000, "sample": "GSM8947879_...", "role": "matrix"}],
+ "settings": {"markers": {"T cells": ["Cd3e", "..."]}}, "allowed_hosts": [...], "max_download_bytes": 20000000000, "result_path": "...", "release_path": "..."}
+```
+
+* `role`: a sample is one `h5`, one `zip` (STARsolo's `Gene` folder), or `matrix`, `features` and `barcodes`. The archives publish no checksum for these files: the program checks the size and reports the SHA-256 of what it read; two computers must have read the same.
+* `settings.markers`: the genes each cell type is known by in that tissue. The program is not told which samples flew.
+* **What the program runs.** `workflows/singlecell/engine.py`, the same file the core uses (`engine` in `tools` is its version): empty droplets, damaged cells and doublets left out, free RNA taken away, cells grouped (PCA in double precision, exact neighbours, the best of ten Leiden starts) and each group named by its marker genes, UMAP.
+* **Result.** `{"workflow", "tools", "files": [{"name", "bytes", "sha256"}], "notes": {"<sample>": {"empty", "empty_cut", "droplets", "genes"}}, "cells", "types", "found": "<base64 of the zlib-compressed JSON>", "found_sha256", "versions", "seconds", "cpu_seconds"}`. `found` has `qc`, `clusters`, `types`, `by_sample`, `cells`,
+  `ambient`, `genes`, `embedding` (the points of the maps) and `pseudobulk` (molecules per gene, added up per cell type and sample). No matrix is sent.
+* **Checks.** The files are those of the task; samples and types are those the task implies; cells add up over groups, types and samples; counts are whole numbers. Grouping depends on the last digits of the arithmetic, so two results agree when every sample kept the same number of cells within 2%, at least 90% of its cells have the same types, and the log counts of
+  every type with 5% of the cells or more correlate at 0.98 or above. The core computes the comparisons between groups.

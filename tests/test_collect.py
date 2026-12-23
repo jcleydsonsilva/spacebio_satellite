@@ -85,7 +85,17 @@ def test_the_loop_offers_collect_and_sends_the_answers(rig, core):
     assert [(r["id"], r["status"]) for r in core.fetch_results[81]["results"]] == [("5", 200), ("6", 200)] and stats.fetched == 2
 
 
+def test_the_pride_step_is_a_collection_like_the_others(rig, core):
+    given = core.add_pride(["PXD070877"], terms=["microgravity", "bed rest"], lease_id=82)
+    core.add_task("europepmc")
+    items, intervals, _ = fetch.check_collect(given)                             # www.ebi.ac.uk is one of the hosts written into the program
+    assert intervals == {"www.ebi.ac.uk": 1.0} and len(items) == 5
+    stats = rig.runner.run(RunOptions(max_tasks=1, fetch=True))
+    assert "fetch/3" in rig.posts("/tasks/claim")[0]["body"]["capabilities"]     # tells the server that this version may be asked
+    assert len(core.fetch_results[82]["results"]) == 5 and stats.fetched == 5
+
+
 def test_without_fetch_neither_kind_is_offered(rig, core):
     core.add_task("europepmc")
     rig.runner.run(RunOptions(max_tasks=1))
-    assert not {"fetch/1", "fetch/2"} & set(rig.posts("/tasks/claim")[0]["body"]["capabilities"])
+    assert not {"fetch/1", "fetch/2", "fetch/3"} & set(rig.posts("/tasks/claim")[0]["body"]["capabilities"])

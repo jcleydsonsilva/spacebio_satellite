@@ -37,10 +37,13 @@ from .amplicon import AmpliconFailed, fetch_reads
 from .errors import HostNotAllowed
 from .fetcher import HostGuard
 from .metagenome import CHUNK, DEFAULT_MAX_GB, MAX_SAMPLE_BYTES, MetagenomeFailed, MetagenomeRefused, MetagenomeSetupFailed
-from .quant import QuantFailed, QuantRefused, download, tool_env
+from .quant import QuantFailed, QuantRefused, download, download_md5, tool_env
 
 KIND = "chipseq/1"
 WORKFLOW = "chipseq/1"
+KIND2 = "chipseq/2"              # chipseq/1 plus: bowtie2 --sensitive when the task says (long reads), and a run as NCBI's .sra file (fasterq-dump)
+WORKFLOW2 = "chipseq/2"
+PRESETS = ("very-sensitive", "sensitive")
 TOOLS = {"bowtie2": "2.5.5", "fastp": "1.4.0"}
 MAX_GENOME_BYTES = 1_200 * 10**6
 MAX_TAGS = 30_000_000
@@ -53,8 +56,8 @@ def supported() -> bool:
 
 def check(task, max_gb=DEFAULT_MAX_GB):
     """``(files, genome, settings)`` of a task this program accepts, or raise ``MetagenomeRefused``."""
-    if task.get("workflow") != WORKFLOW:
-        raise MetagenomeRefused(f"this program runs only its own workflow ({WORKFLOW}), not {task.get('workflow')!r}")
+    if task.get("workflow") not in (WORKFLOW, WORKFLOW2):
+        raise MetagenomeRefused(f"this program runs only its own workflows ({WORKFLOW}, {WORKFLOW2}), not {task.get('workflow')!r}")
     if (task.get("tools") or {}) != TOOLS:
         raise MetagenomeRefused("this program runs " + ", ".join(f"{k} {v}" for k, v in TOOLS.items()) + ", not what the task names")
     try:
@@ -70,8 +73,14 @@ def check(task, max_gb=DEFAULT_MAX_GB):
     settings = task.get("settings") or {}
     if not 0 <= int(settings.get("mapq", -1)) <= 42 or not 0 < int(settings.get("max_tags") or 0) <= MAX_TAGS or not 15 <= int(settings.get("length_required") or 0) <= 100:
         raise MetagenomeRefused("the task's settings are not ones this program runs")
+    newer = task["workflow"] == WORKFLOW2
+    if settings.get("preset", "very-sensitive") not in (PRESETS if newer else PRESETS[:1]):
+        raise MetagenomeRefused("the task asks for a bowtie2 preset this workflow does not have")
     files, layout = task.get("files") or [], task.get("layout")
-    if layout not in ("SINGLE", "PAIRED") or len(files) != (2 if layout == "PAIRED" else 1) or not isinstance(task.get("sample"), str) or not task["sample"]:
+    sra = [f for f in files if f.get("format") == "sra"]
+    if sra and (not newer or len(files) != 1 or len(sra[0].get("md5") or "") != 32):
+        raise MetagenomeRefused("an NCBI run is one .sra file with its md5, and only in chipseq/2")
+    if layout not in ("SINGLE", "PAIRED") or len(files) != (1 if sra or layout == "SINGLE" else 2) or not isinstance(task.get("sample"), str) or not task["sample"]:
         raise MetagenomeRefused("a sample needs a name and one file, or two when its reads are paired")
     if not all(f.get("url") and f.get("name") and int(f.get("bytes") or 0) > 0 for f in files) or len({f["name"] for f in files}) != len(files):
         raise MetagenomeRefused("every file needs its own name, an address and a size")
@@ -125,10 +134,10 @@ def fastp_summary(report):
     return {k: v for k, v in out.items() if v is not None}
 
 
-def _align(index, reads, paired, config_path, tmp, env, threads, popen):
+def _align(index, reads, paired, config_path, tmp, env, threads, popen, preset="very-sensitive"):
     """bowtie2 piped into ``chipseq_tags.py``: the alignments are never written to disk."""
     bin_dir = os.path.join(env, "bin")
-    command = [os.path.join(bin_dir, "bowtie2"), "--very-sensitive", "--seed", "0", "--no-unal", "-p", str(threads), "-x", index]
+    command = [os.path.join(bin_dir, "bowtie2"), "--" + (preset if preset in PRESETS else "very-sensitive"), "--seed", "0", "--no-unal", "-p", str(threads), "-x", index]
     command += ["-1", reads[0], "-2", reads[1], "-X", str(MAX_INSERT), "--no-mixed", "--no-discordant", "--dovetail"] if paired else ["-U", reads[0]]
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "workflows", "chipseq_tags.py")
     tags, stats = os.path.join(tmp, "sample.tags"), os.path.join(tmp, "sample.json")
@@ -144,6 +153,35 @@ def _align(index, reads, paired, config_path, tmp, env, threads, popen):
                 raise MetagenomeFailed(f"{name}: {fh.read().strip()[-300:]}")
     with open(stats) as fh, open(tags, "rb") as packed:
         return packed.read(), json.load(fh)
+
+
+def _from_sra(f, tmp, paired, guard, session, env, threads, subprocess_run, say):
+    """``(fastq files, [what was read of the .sra file])``: the file is downloaded (size and md5 checked), turned into FASTQ by fasterq-dump
+    (one file, or one per mate) and deleted. Its reads are counted in the FASTQ: both mates of a pair."""
+    sra, out = os.path.join(tmp, "run.sra"), os.path.join(tmp, "fastq")
+    try:
+        md5 = download_md5(f["url"], sra, guard, session, f["md5"], int(f.get("bytes") or 0))
+    except (QuantFailed, QuantRefused, requests.RequestException, OSError) as exc:
+        raise MetagenomeFailed(f"{f['name']}: {exc}") from exc
+    say("fasterq-dump…")
+    done = subprocess_run([os.path.join(env, "bin", "fasterq-dump"), "--split-3", "--skip-technical", "--threads", str(min(threads, 16)), "--outdir", out,
+                           "--temp", os.path.join(tmp, "fastq-tmp"), sra], capture_output=True, text=True, env=tool_env(env))
+    if done.returncode:
+        raise MetagenomeFailed(f"fasterq-dump failed: {(done.stderr or done.stdout or '').strip()[-300:]}")
+    os.remove(sra)
+    names = sorted(os.listdir(out))
+    mates = [os.path.join(out, n) for n in names if n.endswith(("_1.fastq", "_2.fastq"))] if paired else [os.path.join(out, n) for n in names if n.endswith(".fastq")]
+    if len(mates) != (2 if paired else 1):
+        raise MetagenomeFailed(f"fasterq-dump wrote {', '.join(names) or 'nothing'}, not the {'two mates' if paired else 'reads'} of the run")
+    for extra in set(os.path.join(out, n) for n in names) - set(mates):           # reads without their mate (--split-3) are not used
+        os.remove(extra)
+    counts = []
+    for path in mates:
+        with open(path, "rb") as fh:
+            counts.append(sum(1 for _ in fh) // 4)
+    if paired and counts[0] != counts[1]:
+        raise MetagenomeFailed("the two mates fasterq-dump wrote hold different numbers of reads")
+    return mates, [{"name": f["name"], "md5": md5, "bytes": int(f.get("bytes") or 0), "reads": sum(counts)}]
 
 
 def summary(body):
@@ -168,7 +206,9 @@ def run(task, *, cache, api=None, threads=None, max_gb=DEFAULT_MAX_GB, clock=tim
     paired = task["layout"] == "PAIRED"
     with tempfile.TemporaryDirectory(dir=workdir, prefix="spacebio-chipseq-") as tmp:
         raw, sent = [], []
-        for i, f in enumerate(files, 1):
+        if files[0].get("format") == "sra":                        # NCBI: the run's .sra file, checked by md5, turned into FASTQ, then deleted
+            raw, sent = _from_sra(files[0], tmp, paired, guard, session, env, threads, subprocess_run, say)
+        for i, f in enumerate(files if not raw else [], 1):
             path = os.path.join(tmp, f"R{i}.fastq.gz")
             try:
                 sent.append(fetch_reads(f, path, guard, session, sleep=sleep))
@@ -193,10 +233,10 @@ def run(task, *, cache, api=None, threads=None, max_gb=DEFAULT_MAX_GB, clock=tim
             json.dump({"layout": task["layout"], "mapq": int(settings["mapq"]), "max_tags": int(settings["max_tags"]), "chromosomes": genome["chromosomes"],
                        "organelles": genome.get("organelles") or []}, fh)
         say("bowtie2…")
-        tags, alignment = _align(index, trimmed, paired, config_path, tmp, env, threads, popen)
+        tags, alignment = _align(index, trimmed, paired, config_path, tmp, env, threads, popen, settings.get("preset", "very-sensitive"))
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
     cpu = (children.ru_utime - children_before.ru_utime) + (children.ru_stime - children_before.ru_stime)
-    return {"workflow": WORKFLOW, "tools": dict(TOOLS), "database": genome["key"], "files": sent, "fastp": trim, "alignment": alignment,
+    return {"workflow": task["workflow"], "tools": dict(TOOLS), "database": genome["key"], "files": sent, "fastp": trim, "alignment": alignment,
             "tags": base64.b64encode(zlib.compress(tags, 6)).decode(), "tags_sha256": hashlib.sha256(tags).hexdigest(),
             "versions": [f"bowtie2 {TOOLS['bowtie2']}", f"fastp {TOOLS['fastp']}", f"genome {genome['key']}"],
             "seconds": round(clock() - started, 1), "cpu_seconds": round(cpu, 1)}

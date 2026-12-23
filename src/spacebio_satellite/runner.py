@@ -18,10 +18,15 @@ from dataclasses import dataclass, field
 
 import requests
 
-from . import AMPLICON_KIND, CHAT_KIND, CHIPSEQ_KIND, COLLECT_KIND, DE_KIND, FETCH_KIND, ASSEMBLE_KIND, ISOLATE_KIND, KRAKEN_KIND, METAGENOME_KIND, NER_KIND, QUANT_KIND, TASK_KINDS, VECTOR_KIND
+from . import AMPLICON_KIND, CHAT_KIND, CHIPSEQ_KIND, CHIPSEQ2_KIND, METHYL_KIND, MIRNA_KIND, PROTEOME_KIND, METABOLOME_KIND, SINGLECELL_KIND, COLLECT_KIND, COLLECT3_KIND, DE_KIND, FETCH_KIND, ASSEMBLE_KIND, ISOLATE_KIND, KRAKEN_KIND, METAGENOME_KIND, NER_KIND, QUANT_KIND, TASK_KINDS, VECTOR_KIND
 from . import amplicon as amplicon_work
 from . import assemble as assemble_work
 from . import chipseq as chipseq_work
+from . import methyl as methyl_work
+from . import metabolome as metabolome_work
+from . import singlecell as singlecell_work
+from . import proteome as proteome_work
+from . import mirna as mirna_work
 from . import isolate as isolate_work
 from . import kraken as kraken_work
 from . import metagenome as metagenome_work
@@ -84,6 +89,14 @@ class RunOptions:
     metagenome: bool = False               # also profile shotgun samples with MetaPhlAn (metagenome/1): off unless --metagenome (24 GB of memory)
     assemble: bool = False                 # also assemble isolates from raw reads (assemble/1: fastp and SPAdes, 12 GB of memory): off unless --assemble
     chipseq: bool = False                  # also align ChIP-seq, CUT&RUN and CUT&Tag reads (chipseq/1: fastp and bowtie2, 8 GB of memory): off unless --chipseq
+    methylation: bool = False              # also count the methylation of bisulfite sequencing runs (methyl/1: Trim Galore and Bismark, 16 GB of memory): off unless --methylation
+    proteomics: bool = False               # also find and measure the proteins of mass spectrometry studies (proteome/1: Sage and MS2Rescore, 16 GB of memory): off unless --proteomics
+    proteomics_max_gb: float = proteome_work.DEFAULT_MAX_GB    # the largest study this computer takes
+    metabolomics: bool = False             # also find and measure the metabolites of LC-MS studies (metabolome/1: OpenMS and MassBank, 8 GB of memory): off unless --metabolomics
+    metabolomics_max_gb: float = metabolome_work.DEFAULT_MAX_GB
+    single_cell: bool = False              # also group and name the cells of single-cell studies (singlecell/1: scanpy, 12 GB of memory): off unless --single-cell
+    single_cell_max_gb: float = singlecell_work.DEFAULT_MAX_GB
+    mirna: bool = False                    # also count the microRNAs of small RNA-seq samples (mirna/1: fastp and matching, 4 GB of memory): off unless --mirna
     isolates: bool = False                 # also annotate assembled isolate genomes (isolate/1: Bakta and AMRFinderPlus, 4 GB of memory): off unless --isolates
     kraken: bool = False                   # also profile shotgun samples with Kraken2 (kraken/1): off unless --kraken (12 GB of memory)
     metagenome_max_gb: float = metagenome_work.DEFAULT_MAX_GB    # the largest sample this computer takes (metagenome/1 and kraken/1)
@@ -244,12 +257,15 @@ class Runner:
                 self._nap(wait)
         self.last_claim = self.clock()
         try:
-            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + ((VECTOR_KIND,) if options.vectors and not options.chat_only else ()) + ((NER_KIND,) if options.entities and not options.chat_only else ()) + ((DE_KIND,) if options.expression and not options.chat_only else ()) + ((QUANT_KIND,) if options.raw_reads and not options.chat_only else ()) + ((AMPLICON_KIND,) if options.amplicon and not options.chat_only else ()) + ((METAGENOME_KIND,) if options.metagenome and not options.chat_only else ()) + ((KRAKEN_KIND,) if options.kraken and not options.chat_only else ()) + ((ISOLATE_KIND,) if options.isolates and not options.chat_only else ()) + ((ASSEMBLE_KIND,) if options.assemble and not options.chat_only else ()) + ((CHIPSEQ_KIND,) if options.chipseq and not options.chat_only else ()) + ((FETCH_KIND, COLLECT_KIND) if options.fetch and not options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
+            kinds = ((CHAT_KIND,) if options.chat or options.chat_only else ()) + ((VECTOR_KIND,) if options.vectors and not options.chat_only else ()) + ((NER_KIND,) if options.entities and not options.chat_only else ()) + ((DE_KIND,) if options.expression and not options.chat_only else ()) + ((QUANT_KIND,) if options.raw_reads and not options.chat_only else ()) + ((AMPLICON_KIND,) if options.amplicon and not options.chat_only else ()) + ((METAGENOME_KIND,) if options.metagenome and not options.chat_only else ()) + ((KRAKEN_KIND,) if options.kraken and not options.chat_only else ()) + ((ISOLATE_KIND,) if options.isolates and not options.chat_only else ()) + ((ASSEMBLE_KIND,) if options.assemble and not options.chat_only else ()) + ((CHIPSEQ_KIND, CHIPSEQ2_KIND) if options.chipseq and not options.chat_only else ()) + ((MIRNA_KIND,) if options.mirna and not options.chat_only else ()) + ((METHYL_KIND,) if options.methylation and not options.chat_only else ()) + ((PROTEOME_KIND,) if options.proteomics and not options.chat_only else ()) + ((METABOLOME_KIND,) if options.metabolomics and not options.chat_only else ()) + ((SINGLECELL_KIND,) if options.single_cell and not options.chat_only else ()) + ((FETCH_KIND, COLLECT_KIND, COLLECT3_KIND) if options.fetch and not options.chat_only else ()) + (() if options.chat_only else TASK_KINDS)
             answer = self.api.claim(capabilities=kinds, focus=options.focus, focus_only=options.focus_only, skip_sources=self._active_skips(options),
                                     max_tasks=1, dry_run=options.dry_run, machine=options.machine,
                                     quant_max_run_gb=options.raw_reads_max_gb if options.raw_reads else None,
                                     amplicon_max_gb=options.amplicon_max_gb if options.amplicon else None,
-                                    metagenome_max_gb=options.metagenome_max_gb if options.metagenome or options.kraken or options.assemble or options.chipseq else None)
+                                    metagenome_max_gb=options.metagenome_max_gb if options.metagenome or options.kraken or options.assemble or options.chipseq or options.mirna or options.methylation else None,
+                                    proteome_max_gb=options.proteomics_max_gb if options.proteomics else None,
+                                    metabolome_max_gb=options.metabolomics_max_gb if options.metabolomics else None,
+                                    singlecell_max_gb=options.single_cell_max_gb if options.single_cell else None)
         except RateLimited as exc:
             return {"tasks": [], "reason": "slow_down", "retry_after": exc.retry_after or 30}
         self.limits.update(answer.get("limits") or {})
@@ -300,7 +316,7 @@ class Runner:
         if task.get("kind") == AMPLICON_KIND and options.amplicon:
             stats.tasks -= 1
             return self._amplicon(task, options)
-        if (task.get("kind") == METAGENOME_KIND and options.metagenome) or (task.get("kind") == KRAKEN_KIND and options.kraken) or (task.get("kind") == ISOLATE_KIND and options.isolates) or (task.get("kind") == ASSEMBLE_KIND and options.assemble) or (task.get("kind") == CHIPSEQ_KIND and options.chipseq):
+        if (task.get("kind") == METAGENOME_KIND and options.metagenome) or (task.get("kind") == KRAKEN_KIND and options.kraken) or (task.get("kind") == ISOLATE_KIND and options.isolates) or (task.get("kind") == ASSEMBLE_KIND and options.assemble) or (task.get("kind") in (CHIPSEQ_KIND, CHIPSEQ2_KIND) and options.chipseq) or (task.get("kind") == MIRNA_KIND and options.mirna) or (task.get("kind") == METHYL_KIND and options.methylation) or (task.get("kind") == PROTEOME_KIND and options.proteomics) or (task.get("kind") == METABOLOME_KIND and options.metabolomics) or (task.get("kind") == SINGLECELL_KIND and options.single_cell):
             stats.tasks -= 1
             return self._metagenome(task, options)
         if task.get("kind") not in TASK_KINDS:
@@ -580,20 +596,23 @@ class Runner:
     def _metagenome(self, task, options):
         """One shotgun sample: its reads are downloaded to a temporary folder, fastp and MetaPhlAn (metagenome/1) or Kraken2 (kraken/1) run,
         the folder is deleted. Also one assembled isolate genome (isolate/1: Bakta and AMRFinderPlus), one isolate's reads (assemble/1)
-        and one run of a ChIP-seq study (chipseq/1: fastp and bowtie2), the same way."""
+        one run of a ChIP-seq study (chipseq/1: fastp and bowtie2) one sample of a small RNA-seq study (mirna/1) one bisulfite sequencing run (methyl/1) the raw files of one proteomics study (proteome/1), the files of one metabolomics study (metabolome/1) and the count matrices of one single-cell study (singlecell/1), the same way."""
         lid = task.get("id")
         kind = task.get("kind")
         work, word, flag, tool = {KRAKEN_KIND: (kraken_work, "kraken", "kraken", "Kraken2"), ISOLATE_KIND: (isolate_work, "isolate", "isolates", "Bakta"),
                                                    ASSEMBLE_KIND: (assemble_work, "assemble", "assemble", "SPAdes"),
-                                                   CHIPSEQ_KIND: (chipseq_work, "chipseq", "chipseq", "bowtie2")}.get(
+                                                   CHIPSEQ_KIND: (chipseq_work, "chipseq", "chipseq", "bowtie2"), CHIPSEQ2_KIND: (chipseq_work, "chipseq", "chipseq", "bowtie2"), MIRNA_KIND: (mirna_work, "mirna", "mirna", "fastp"),
+                                                   METHYL_KIND: (methyl_work, "methyl", "methylation", "Bismark"), PROTEOME_KIND: (proteome_work, "proteome", "proteomics", "MS2PIP"),
+                                                   METABOLOME_KIND: (metabolome_work, "metabolome", "metabolomics", "MassBank"),
+                                                   SINGLECELL_KIND: (singlecell_work, "singlecell", "single_cell", "scanpy")}.get(
             kind, (metagenome_work, "metagenome", "metagenome", "MetaPhlAn"))
         size = sum(int(f.get("bytes") or 0) for f in task.get("files") or []) / 1e9
         name = f"{task.get('accession', '?')} {task.get('sample', '?')}"
-        self.out.stamp(f"{word} {lid} · {name} · {size:.3f} GB" + (" (assembly)" if kind == ISOLATE_KIND else " of reads"))
+        self.out.stamp(f"{word} {lid} · {name} · {size:.3f} GB" + (" (assembly)" if kind == ISOLATE_KIND else " of raw files" if kind in (PROTEOME_KIND, METABOLOME_KIND) else " of count matrices" if kind == SINGLECELL_KIND else " of reads"))
         machine = options.machine or {}
         try:
             body = work.run(task, cache=os.path.join(options.data_dir or ".", word), api=self.api, threads=machine.get("cpus"),
-                                       max_gb=options.metagenome_max_gb, clock=self.clock, say=lambda text: self.out.stamp(f"   {text}"))
+                                       max_gb={PROTEOME_KIND: options.proteomics_max_gb, METABOLOME_KIND: options.metabolomics_max_gb, SINGLECELL_KIND: options.single_cell_max_gb}.get(kind, options.metagenome_max_gb), clock=self.clock, say=lambda text: self.out.stamp(f"   {text}"))
         except (metagenome_work.MetagenomeRefused, metagenome_work.MetagenomeFailed) as exc:
             self.out.warn(f"{word} {lid}: {exc}")
             key = (word, name)

@@ -63,7 +63,7 @@ pipx install "spacebio-satellite[vectors,entities,expression]"
 
 Each extra is turned off for one run with `--no-vectors`, `--no-entities` or `--no-expression`.
 
-**Slow requests (no extra needed).** By default the program also accepts `fetch/1`: a few addresses of Launch Library 2, which allows 15 requests an hour for each internet address. It fetches them one every four minutes and uses almost no processor time. It also accepts `fetch/2`: the requests of SpaceBio's weekly collections (NASA OSDR, NCBI GEO, Grants.gov, USAspending, Crossref, DataCite, Wikidata), at most one a second per database. `--no-fetch` turns both off.
+**Slow requests (no extra needed).** By default the program also accepts `fetch/1`: a few addresses of Launch Library 2, which allows 15 requests an hour for each internet address. It fetches them one every four minutes and uses almost no processor time. It also accepts `fetch/2`: the requests of SpaceBio's weekly collections (NASA OSDR, NCBI GEO, Grants.gov, USAspending, Crossref, DataCite, Wikidata), at most one a second per database. `fetch/3` means that this version also asks the PRIDE Archive and ProteomeXchange at EMBL-EBI (proteomics projects); the tasks are the same. `--no-fetch` turns them all off.
 
 ## First steps
 
@@ -130,6 +130,14 @@ spacebio-satellite run --max-cpu 75% --max-ram 12G        # lend more of a big c
 | `--kraken` | Also profile shotgun metagenomics samples with Kraken2 (`kraken/1`, see below), GeneLab's lighter method. Needs about 12 GB of memory and 20 GB of disk; off by default. |
 | `--assemble` | Also assemble microbial isolates from their raw reads with fastp and SPAdes (`assemble/1`, see below). About 12 GB of memory, 25 GB of free disk, half an hour to two hours per task. |
 | `--chipseq` | Also align ChIP-seq, CUT&RUN and CUT&Tag reads with fastp and bowtie2 (`chipseq/1`, see below). About 8 GB of memory and 15 GB of free disk; the genome's index (0.2 to 4 GB) is kept. |
+| `--proteomics` | Also find and measure the proteins of mass spectrometry studies from their raw files with Sage and MS2Rescore (`proteome/1`, see below). About 16 GB of memory, 4 GB of disk for the programs (kept), and a little more free disk than the size of the study while it works. |
+| `--proteomics-max-gb GB` | The largest study to download for `--proteomics` (default 20 GB). |
+| `--metabolomics` | Also find and measure the metabolites of LC-MS studies from their files with OpenMS and MassBank (`metabolome/1`, see below). About 8 GB of memory, 2 GB of disk for the programs (kept), and one and a half times the size of the study in free disk while it works. |
+| `--metabolomics-max-gb GB` | The largest study to download for `--metabolomics` (default 20 GB). |
+| `--single-cell` | Also group the cells of single-cell studies and name their types from published count matrices with scanpy (`singlecell/1`, see below). About 12 GB of memory, 8 GB of disk, some minutes a task. Off unless you ask. |
+| `--single-cell-max-gb N` | The largest study to download for `--single-cell` (default 5 GB; deleted after each task). |
+| `--methylation` | Also count the DNA methylation of bisulfite sequencing runs with Trim Galore and Bismark (`methyl/1`, see below). About 16 GB of memory and 60 GB of free disk; the genome's indexes (0.6 to 12 GB) are kept. |
+| `--mirna` | Also count the microRNAs of small RNA-seq samples (`mirna/1`, see below). About 4 GB of memory and 5 GB of free disk; the reads of a sample (about 0.25 GB) are deleted after each task. |
 | `--isolates` | Also annotate assembled isolate genomes (microbes from the ISS and spacecraft clean rooms) with Bakta and AMRFinderPlus (`isolate/1`, see below). About 4 GB of memory and a 1.5 GB database kept on disk; macOS and Linux on x86. |
 | `--metagenome-max-gb GB` | The largest sample to take with `--metagenome` or `--kraken` (default 5). |
 
@@ -189,6 +197,16 @@ MetaPhlAn keeps its index in memory: SpaceBio lends these samples only to a comp
 **Only reads?** With `run --assemble` the program offers `assemble/1`: one isolate whose study published only reads. The program downloads a pair of FASTQ files (about 2 GB), trims them with fastp, assembles them with SPAdes 4.3.0 in `--isolate` mode and sends the assembly's statistics and a checksum of its contigs; the reads and the contigs are deleted.
 
 **Where proteins sit on the genome?** With `run --chipseq` the program offers `chipseq/1`: one sequencing run of a ChIP-seq, CUT&RUN or CUT&Tag study that published only its reads. The program downloads the organism's genome from Ensembl once (checked by SHA-256) and builds bowtie2's index of it (two minutes for Arabidopsis, about half an hour for human or mouse; kept), downloads the reads, trims them with fastp 1.4.0, aligns them with bowtie2 2.5.5 and sends the positions of the fragments that map once (a few MB to some tens of MB) with the counts of every step. No sequence leaves your computer; the reads and the alignments are deleted. SpaceBio finds the peaks, because that needs every sample of the study and its controls.
+
+**Proteomics?** With `run --proteomics` the program offers `proteome/1`: a whole mass spectrometry study of the PRIDE Archive. The program downloads its Thermo raw files, turns them into an open format (mzML), looks for the peptides with Sage 0.14.7, scores the matches again with MS2Rescore 4.0.2 (which predicts each peptide's spectrum and retention time) and sends one table: the proteins found at 1% false discoveries and their quantity in each sample, label-free (MaxLFQ) or TMT. No spectrum leaves your computer, and the files are deleted. A study of six runs (5.4 GB) took about half an hour of work on a 10-core Mac, without the download, and 4 GB of memory; by that measure the larger studies, of 27 to 62 GB, take three to six hours; they need `--proteomics-max-gb`. It works on Linux (x86) and on Macs with an Apple chip, which need Rosetta (`softwareupdate --install-rosetta`). Raw files are read with Thermo Fisher's RawFileReader library, which comes inside the ThermoRawFileParser package under Thermo's own licence; the other programs are free software. Data-independent (DIA) runs, SILAC and the files of other makers' instruments are not covered.
+
+**Metabolomics?** With `run --metabolomics` the program offers `metabolome/1`: a whole study of MetaboLights made by liquid chromatography and high-resolution mass spectrometry. The program downloads its files (mzML, or Thermo raw files, which it turns into mzML), finds the features of every run with OpenMS 3.6.0 (a feature is one ion at one retention time), aligns the retention times, measures every feature in every run, joins the ions of one compound and compares the fragment spectra with MassBank's. It sends one table: mass, time and area of each feature in each sample, and the MassBank record its spectrum agrees with, when one does. No spectrum leaves your computer, and the files are deleted. A study of 42 files (1.4 GB) took two minutes on a 10-core Mac, without the download. It works on Linux (x86) and on macOS 14 or later; Thermo raw files on a Mac with an Apple chip also need Rosetta, and are read with Thermo Fisher's RawFileReader under Thermo's own licence. Gas chromatography, triple quadrupoles and the files of other makers' instruments are not covered.
+
+**Single cell?** With `run --single-cell` the program offers `singlecell/1`: one single-cell RNA-seq study, or one tissue of it, whose authors published how many molecules of each gene each cell had, but not which cell is what. The program downloads those matrices (usually 10 to 400 MB, up to 4 GB; no sequencing reads), leaves out empty droplets, damaged cells and doublets, groups the cells with scanpy 1.10.4 and names each group from its marker genes. It sends the groups, their types, the points of the maps and the counts added up per cell type and sample; the matrices are deleted. The bone marrow of seven mice (153 MB, 21,551 cells) took three minutes and 5.3 GB of memory on a 10-core Mac, without the download. It asks for 12 GB of memory, because some tissues have more cells.
+
+**DNA methylation?** With `run --methylation` the program offers `methyl/1`: one sequencing run of a bisulfite sequencing study that published only its reads. The program prepares the organism's genome for Bismark once (an hour or two for a mouse; kept), downloads the reads, trims them with Trim Galore 0.6.11, aligns them with Bismark 0.25.1 and sends how many reads say that each CpG is methylated and how many that it is not. No sequence leaves your computer; the reads and the alignments are deleted. A task takes hours, so this is for computers that stay on.
+
+**MicroRNAs?** With `run --mirna` the program offers `mirna/1`: one sample of a small RNA-seq study that published only its reads. The program downloads the reads (about 0.25 GB), cuts the adapter with fastp 1.4.0, matches them to the hairpins of miRBase, which come with the task, and sends how many reads each microRNA has. No sequence leaves your computer; the reads are deleted.
 
 ### Scripts
 
@@ -294,7 +312,7 @@ See [CONTRIBUTING.md](https://github.com/jcleydsonsilva/spacebio_satellite/blob/
 
 ## Roadmap (not implemented)
 
-The contract reserves `complete/1` (fill in missing abstracts or identifiers) and `mirror/1` (shards of the research-data mirrors). This version runs `harvest/1`, `fetch/1`, `fetch/2`, `embed/1` (with the `vectors` extra), `ner/1` (`entities`), `de/1` (`expression`) and, on administrators' computers, `chat/1`, and gives back any other kind it is handed.
+The contract reserves `complete/1` (fill in missing abstracts or identifiers) and `mirror/1` (shards of the research-data mirrors). This version runs `harvest/1`, `fetch/1`, `fetch/2`, `fetch/3`, `embed/1` (with the `vectors` extra), `ner/1` (`entities`), `de/1` (`expression`) and, on administrators' computers, `chat/1`, and gives back any other kind it is handed.
 
 ## License
 
