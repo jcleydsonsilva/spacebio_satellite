@@ -27,7 +27,6 @@ import json
 import os
 import platform
 import re
-import resource
 import subprocess
 import shutil
 import tempfile
@@ -44,6 +43,7 @@ from .errors import HostNotAllowed
 from .fetcher import HostGuard
 from .metagenome import CHUNK, MetagenomeFailed, MetagenomeRefused, MetagenomeSetupFailed
 from .quant import MAX_REDIRECTS, QuantFailed, QuantRefused, download, tool_env
+from .unix import resource
 
 KIND = "proteome/1"
 WORKFLOW = "proteome/1"

@@ -25,7 +25,6 @@ import bz2
 import hashlib
 import json
 import os
-import resource
 import shutil
 import subprocess
 import tarfile
@@ -39,6 +38,7 @@ from .amplicon import AmpliconFailed, fetch_reads
 from .errors import HostNotAllowed
 from .fetcher import HostGuard
 from .quant import _get, tool_env
+from .unix import resource
 
 KIND = "metagenome/1"
 WORKFLOW = "metagenome/1"

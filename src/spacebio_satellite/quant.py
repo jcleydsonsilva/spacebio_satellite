@@ -25,7 +25,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import resource
 import subprocess
 import tempfile
 import threading
@@ -35,6 +34,7 @@ import requests
 
 from . import __version__, toolbox
 from .fetcher import HostGuard, MAX_REDIRECTS
+from .unix import resource
 
 KIND = "quant/1"
 WORKFLOWS = ("quant/1", "quant/2")          # quant/1: Salmon on the raw reads; quant/2: fastp first (trimming and the reads QC report), then Salmon

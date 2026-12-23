@@ -19,7 +19,6 @@ import hashlib
 import json
 import os
 import re
-import resource
 import subprocess
 import tempfile
 import time
@@ -34,6 +33,7 @@ from .errors import HostNotAllowed
 from .fetcher import HostGuard
 from .metagenome import DEFAULT_MAX_GB, MAX_SAMPLE_BYTES, MetagenomeFailed, MetagenomeRefused, MetagenomeSetupFailed
 from .quant import tool_env
+from .unix import resource
 
 KIND = "mirna/1"
 WORKFLOW = "mirna/1"

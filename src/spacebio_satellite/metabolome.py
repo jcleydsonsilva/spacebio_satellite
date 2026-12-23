@@ -25,7 +25,6 @@ import json
 import os
 import platform
 import re
-import resource
 import shutil
 import subprocess
 import tempfile
@@ -40,6 +39,7 @@ from .fetcher import HostGuard
 from .metagenome import MetagenomeRefused, MetagenomeSetupFailed
 from .proteome import _kept, _tool, convert, fetch_raw, needs_rosetta
 from .quant import QuantFailed, QuantRefused, download
+from .unix import resource
 
 KIND = "metabolome/1"
 WORKFLOW = "metabolome/1"

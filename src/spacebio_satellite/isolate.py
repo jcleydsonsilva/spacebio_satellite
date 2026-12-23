@@ -26,7 +26,6 @@ import hashlib
 import json
 import os
 import re
-import resource
 import shutil
 import subprocess
 import tarfile
@@ -40,6 +39,7 @@ from .errors import HostNotAllowed
 from .fetcher import HostGuard
 from .metagenome import (CHUNK, DB_TRIES, MetagenomeFailed, MetagenomeRefused, MetagenomeSetupFailed, _Hashing)
 from .quant import QuantFailed, QuantRefused, _get, download, tool_env
+from .unix import resource
 
 KIND = "isolate/1"
 WORKFLOW = "isolate/1"

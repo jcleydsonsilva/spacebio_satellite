@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1 (2026-12-23)
+
+* **Windows.** The program starts again on Windows without WSL: 0.6.0 and 0.7.0 stopped with "No module named 'resource'". The analyses that need a toolbox still need macOS, Linux or WSL. Nothing else changes.
+
 ## 0.7.0 (2026-12-23)
 
 Contract v1, additive kinds `chipseq/1`, `chipseq/2`, `mirna/1`, `methyl/1`, `proteome/1`, `metabolome/1`, `singlecell/1` and `fetch/3`.

@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import resource
 import subprocess
 import tempfile
 import time
@@ -30,6 +29,7 @@ from .fetcher import HostGuard
 from .isolate import statistics
 from .metagenome import (CHUNK, DEFAULT_MAX_GB, MAX_SAMPLE_BYTES, MetagenomeFailed, MetagenomeRefused, MetagenomeSetupFailed, fastp_summary, reads_and_fastp)
 from .quant import tool_env
+from .unix import resource
 
 KIND = "assemble/1"
 WORKFLOW = "assemble/1"

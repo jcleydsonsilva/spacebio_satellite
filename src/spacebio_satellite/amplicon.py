@@ -29,7 +29,6 @@ import gzip
 import hashlib
 import os
 import re
-import resource
 import statistics
 import subprocess
 import tempfile
@@ -42,6 +41,7 @@ from . import toolbox
 from .errors import HostNotAllowed
 from .fetcher import HostGuard
 from .quant import _get, tool_env
+from .unix import resource
 
 KIND = "amplicon/1"
 WORKFLOW = "amplicon/1"

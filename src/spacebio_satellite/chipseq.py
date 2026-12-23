@@ -23,7 +23,6 @@ import gzip
 import hashlib
 import json
 import os
-import resource
 import shutil
 import subprocess
 import tempfile
@@ -38,6 +37,7 @@ from .errors import HostNotAllowed
 from .fetcher import HostGuard
 from .metagenome import CHUNK, DEFAULT_MAX_GB, MAX_SAMPLE_BYTES, MetagenomeFailed, MetagenomeRefused, MetagenomeSetupFailed
 from .quant import QuantFailed, QuantRefused, download, download_md5, tool_env
+from .unix import resource
 
 KIND = "chipseq/1"
 WORKFLOW = "chipseq/1"

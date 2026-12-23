@@ -22,7 +22,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import resource
 import subprocess
 import tarfile
 import tempfile
@@ -37,6 +36,7 @@ from .fetcher import HostGuard
 from .metagenome import (CHUNK, DB_TRIES, DEFAULT_MAX_GB, MAX_SAMPLE_BYTES, MetagenomeFailed, MetagenomeRefused, MetagenomeSetupFailed,
                          _fetch_tar, fastp_summary, reads_and_fastp)
 from .quant import tool_env
+from .unix import resource
 
 KIND = "kraken/1"
 WORKFLOW = "kraken/1"

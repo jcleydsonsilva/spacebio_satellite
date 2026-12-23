@@ -18,7 +18,6 @@ import hashlib
 import json
 import os
 import re
-import resource
 import shutil
 import subprocess
 import tempfile
@@ -32,6 +31,7 @@ from .errors import HostNotAllowed
 from .fetcher import HostGuard
 from .metagenome import MetagenomeRefused, MetagenomeSetupFailed
 from .proteome import _tool, fetch_raw
+from .unix import resource
 
 KIND = "singlecell/1"
 WORKFLOW = "singlecell/1"
